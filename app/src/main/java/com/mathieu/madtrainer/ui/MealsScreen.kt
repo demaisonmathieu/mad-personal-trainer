@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -77,14 +78,17 @@ import com.mathieu.madtrainer.coach.Sex
 import com.mathieu.madtrainer.data.ActivityLevel
 import com.mathieu.madtrainer.data.BodyStats
 import com.mathieu.madtrainer.data.CalorieGoal
+import com.mathieu.madtrainer.data.DayLoad
 import com.mathieu.madtrainer.data.Food
 import com.mathieu.madtrainer.data.FoodCategory
 import com.mathieu.madtrainer.data.FoodEntry
+import com.mathieu.madtrainer.data.MealBalance
 import com.mathieu.madtrainer.data.MealPlan
 import com.mathieu.madtrainer.data.MealPlanStore
 import com.mathieu.madtrainer.data.MealSlot
 import com.mathieu.madtrainer.data.NutritionTargets
 import com.mathieu.madtrainer.data.Nutrients
+import com.mathieu.madtrainer.data.SmoothingKind
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -112,10 +116,15 @@ fun MealsScreen(vm: AppViewModel) {
     var copyFrom by remember { mutableStateOf<Long?>(null) }
     var weekTemplate by remember { mutableStateOf<MealPlan.Template?>(null) }
     var confirmClearWeek by remember { mutableStateOf(false) }
+    var outingFor by remember { mutableStateOf<MealSlot?>(null) }
 
     val lastWeight = BodyStats.latest(body.measures)?.weightKg
     val targets = MealPlanStore.targetsFor(state, profile, lastWeight)
-    val goal = MealPlan.macroGrams(targets)
+    val baseKcal = MealPlan.targetKcal(targets)
+    val loadOf = rememberDayLoads(vm)
+    // Objectif du jour affiché, ajusté des compensations d'écarts et sorties prévues
+    fun goalOn(d: Long): Nutrients = MealBalance.goalFor(targets, MealBalance.shiftOn(state.smoothings, d))
+    val goal = goalOn(day)
     val foods = remember(state.customFoods) { MealPlan.foodsById(state.customFoods) }
     val entries = MealPlanStore.entries(state, day)
     val eaten = MealPlan.total(entries, foods)
@@ -163,6 +172,17 @@ fun MealsScreen(vm: AppViewModel) {
                     }
                 }
                 item { DashboardCard(goal, eaten, bySlot) }
+                item {
+                    BalanceCard(
+                        day = day,
+                        today = today,
+                        eatenKcal = eaten.kcal,
+                        baseKcal = baseKcal,
+                        bmr = MealPlan.bmr(targets),
+                        smoothings = state.smoothings,
+                        loadOf = loadOf,
+                    )
+                }
                 item { TargetsCard(targets) { MealPlanStore.setTargets(it) } }
                 item {
                     Column {
@@ -186,6 +206,7 @@ fun MealsScreen(vm: AppViewModel) {
                             foods = foods,
                             total = bySlot[slot] ?: Nutrients(),
                             onAdd = { addTo = slot },
+                            onOuting = { outingFor = slot },
                             onChange = { MealPlanStore.replace(day, it) },
                             onRemove = { MealPlanStore.remove(day, it) },
                         )
@@ -200,14 +221,14 @@ fun MealsScreen(vm: AppViewModel) {
             MealView.WEEK, MealView.SHOPPING -> {
                 item { WeekNavigator(week, today, onMove = { day += it * 7 }) }
                 if (view == MealView.WEEK) {
-                    item { WeekSummary(weekDays, state, foods, goal.kcal) }
+                    item { WeekSummary(weekDays, state, foods, baseKcal) { goalOn(it).kcal } }
                     weekDays.forEach { d ->
                         item(key = "day-$d") {
                             WeekDayCard(
                                 day = d,
                                 today = today,
                                 eaten = MealPlan.total(MealPlanStore.entries(state, d), foods),
-                                goal = goal,
+                                goal = goalOn(d),
                                 onOpen = { day = d; view = MealView.DAY },
                                 onCopy = { copyFrom = d },
                             )
@@ -253,6 +274,13 @@ fun MealsScreen(vm: AppViewModel) {
         item { Spacer(Modifier.height(16.dp)) }
     }
 
+    outingFor?.let { slot ->
+        OutingPicker(
+            slot = slot,
+            onPick = { food, size -> MealPlanStore.addOuting(day, food, slot, size); outingFor = null },
+            onDismiss = { outingFor = null },
+        )
+    }
     addTo?.let { slot ->
         FoodPicker(
             slot = slot,
@@ -288,7 +316,7 @@ fun MealsScreen(vm: AppViewModel) {
         )
     }
     weekTemplate?.let { tpl ->
-        val kcal = goal.kcal.roundToInt()
+        val kcal = baseKcal
         AlertDialog(
             onDismissRequest = { weekTemplate = null },
             title = { Text("Semaine « ${tpl.name} »") },
@@ -354,22 +382,61 @@ private fun WeekNavigator(week: Long, today: Long, onMove: (Int) -> Unit) {
 }
 
 @Composable
-private fun WeekSummary(days: List<Long>, state: com.mathieu.madtrainer.data.MealPlanState, foods: Map<String, Food>, goalKcal: Double) {
+private fun WeekSummary(
+    days: List<Long>,
+    state: com.mathieu.madtrainer.data.MealPlanState,
+    foods: Map<String, Food>,
+    baseKcal: Int,
+    goalOn: (Long) -> Double,
+) {
     val totals = days.map { MealPlan.total(MealPlanStore.entries(state, it), foods) }
     val planned = totals.filter { it.kcal > 0 }
+    val plannedDays = days.filterIndexed { i, _ -> totals[i].kcal > 0 }
+    // Repas libres : repas (jour × moment) contenant une sortie
+    val freeMeals = days.sumOf { d ->
+        MealPlanStore.entries(state, d).filter { foods[it.foodId]?.category == FoodCategory.OUTING }.map { it.slot }.distinct().size
+    }
     NightCard {
         Eyebrow("Bilan de la semaine")
+        if (plannedDays.isNotEmpty()) {
+            val eatenSum = planned.sumOf { it.kcal }
+            val goalSum = plannedDays.sumOf { goalOn(it) }
+            val ratio = if (goalSum > 0) eatenSum / goalSum else 0.0
+            val diff = (eatenSum - goalSum).roundToInt()
+            Text(
+                "${eatenSum.roundToInt()} / ${goalSum.roundToInt()} kcal sur ${plannedDays.size} jour${if (plannedDays.size > 1) "s" else ""} · " +
+                    (if (diff >= 0) "+$diff" else "$diff") + " kcal",
+                style = MaterialTheme.typography.bodyMedium.merge(NumberStyle),
+            )
+            LinearProgressIndicator(
+                progress = { ratio.toFloat().coerceIn(0f, 1f) },
+                color = when {
+                    ratio > 1.05 -> Night.Bad
+                    ratio >= 0.95 -> Night.Good
+                    else -> Color(0xFFFFB020)
+                },
+                trackColor = Night.Line,
+                modifier = Modifier.fillMaxWidth().height(6.dp),
+            )
+        }
         SummaryGrid(
             buildList {
                 add("Jours prévus" to "${planned.size} / 7")
                 add("Moyenne" to if (planned.isEmpty()) "—" else "${planned.map { it.kcal }.average().roundToInt()} kcal")
-                add("Objectif" to "${goalKcal.roundToInt()} kcal")
+                add("Objectif" to "$baseKcal kcal")
+                add("Repas libres" to "$freeMeals / ${MealBalance.FREE_MEALS_PER_WEEK}")
                 if (planned.isNotEmpty()) {
                     add("Protéines" to "${planned.map { it.protein }.average().roundToInt()} g/j")
                     add("Glucides" to "${planned.map { it.carbs }.average().roundToInt()} g/j")
                     add("Lipides" to "${planned.map { it.fat }.average().roundToInt()} g/j")
                 }
             },
+        )
+        Text(
+            "Le bilan compte sur la semaine, pas jour par jour. Jusqu'à ${MealBalance.FREE_MEALS_PER_WEEK} repas libres sur les 28 de la semaine, " +
+                "c'est le repère habituel (règle 80/20).",
+            style = MaterialTheme.typography.labelSmall,
+            color = Night.Muted,
         )
     }
 }
@@ -537,7 +604,8 @@ fun TodayMealsCard(vm: AppViewModel, onOpen: () -> Unit) {
     val targets = MealPlanStore.targetsFor(state, profile, BodyStats.latest(body.measures)?.weightKg)
     val foods = remember(state.customFoods) { MealPlan.foodsById(state.customFoods) }
     val entries = MealPlanStore.entries(state, today)
-    DashboardCard(MealPlan.macroGrams(targets), MealPlan.total(entries, foods), MealPlan.bySlot(entries, foods)) {
+    val goal = MealBalance.goalFor(targets, MealBalance.shiftOn(state.smoothings, today))
+    DashboardCard(goal, MealPlan.total(entries, foods), MealPlan.bySlot(entries, foods)) {
         Row(Modifier.fillMaxWidth().clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Repas du jour", style = MaterialTheme.typography.titleSmall)
@@ -869,6 +937,7 @@ private fun MealCard(
     foods: Map<String, Food>,
     total: Nutrients,
     onAdd: () -> Unit,
+    onOuting: () -> Unit,
     onChange: (FoodEntry) -> Unit,
     onRemove: (Long) -> Unit,
 ) {
@@ -883,6 +952,7 @@ private fun MealCard(
                     color = Night.Muted,
                 )
             }
+            IconButton(onClick = onOuting) { Icon(Icons.Filled.Restaurant, "Repas pris dehors", tint = Night.Muted) }
             IconButton(onClick = onAdd) { Icon(Icons.Filled.Add, "Ajouter un aliment", tint = Night.Accent) }
         }
         entries.forEach { e ->
@@ -892,6 +962,7 @@ private fun MealCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EntryRow(e: FoodEntry, f: Food, onChange: (FoodEntry) -> Unit, onRemove: (Long) -> Unit) {
     val n = MealPlan.nutrients(e, f)
@@ -909,7 +980,17 @@ private fun EntryRow(e: FoodEntry, f: Food, onChange: (FoodEntry) -> Unit, onRem
             }
             IconButton(onClick = { onRemove(e.id) }) { Icon(Icons.Filled.Delete, "Retirer", tint = Night.Muted) }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (f.category == FoodCategory.OUTING) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MealPlan.outingSizes.forEach { (label, size) ->
+                    FilterChip(
+                        selected = kotlin.math.abs(e.quantity - size) < 0.01,
+                        onClick = { onChange(e.copy(quantity = size, inUnits = true)) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+        } else Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { if (e.quantity - step > 0) onChange(e.copy(quantity = e.quantity - step)) }) { Icon(Icons.Filled.Remove, "Moins") }
             QuantityField(e, Modifier.width(80.dp), onChange)
             IconButton(onClick = { onChange(e.copy(quantity = e.quantity + step)) }) { Icon(Icons.Filled.Add, "Plus") }
@@ -1104,5 +1185,178 @@ private fun DialogNumber(label: String, value: String, modifier: Modifier, onVal
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         modifier = modifier,
+    )
+}
+
+// --- Écarts et sorties ---
+
+/** Entraînement prévu chaque jour (plan course + elliptique, renfo du plan et renfo perso récurrent). */
+@Composable
+private fun rememberDayLoads(vm: AppViewModel): (Long) -> DayLoad {
+    val plan by vm.repo.globalPlan.collectAsStateWithLifecycle()
+    val workouts by vm.repo.workouts.collectAsStateWithLifecycle()
+    val strengthPlan by vm.repo.strengthPlan.collectAsStateWithLifecycle()
+    val customStrength by vm.repo.customStrength.collectAsStateWithLifecycle()
+    return remember(plan, workouts, strengthPlan, customStrength) {
+        val ref = plan?.createdAt ?: strengthPlan?.createdAt
+        val planWorkouts = plan?.let { p -> workouts.filter { it.id in p.workoutIds } }.orEmpty()
+        val planStrength = strengthPlan?.plan?.sessions.orEmpty()
+        val load: (Long) -> DayLoad = { d -> MealBalance.plannedLoad(d, ref, planWorkouts, planStrength, customStrength) }
+        load
+    }
+}
+
+private fun signed(v: Int) = if (v > 0) "+$v" else "$v"
+
+private fun dayLabel(d: Long) = shortFmt.format(LocalDate.ofEpochDay(d))
+
+/**
+ * Écart du jour : propose de le répartir sur les jours de repos suivants (ou, pour une sortie à venir, de mettre
+ * des calories de côté les jours d'avant), ou de le laisser filer. Affiche aussi les ajustements reçus d'autres jours.
+ */
+@Composable
+private fun BalanceCard(
+    day: Long,
+    today: Long,
+    eatenKcal: Double,
+    baseKcal: Int,
+    bmr: Int,
+    smoothings: List<com.mathieu.madtrainer.data.Smoothing>,
+    loadOf: (Long) -> DayLoad,
+) {
+    val own = smoothings.filter { it.sourceDay == day }
+    val incoming = smoothings.filter { it.sourceDay != day && (it.shifts[day] ?: 0) != 0 }
+    val pending = MealBalance.pendingExcess(day, eatenKcal, baseKcal, smoothings)
+    val future = day > today
+    val canAct = pending >= MealBalance.MIN_EXCESS && day > today - MealBalance.CATCH_UP_DAYS
+    val plan = when {
+        !canAct -> null
+        future -> MealBalance.bank(day, pending, baseKcal, bmr, loadOf, smoothings, today)
+        else -> MealBalance.catchUp(day, pending, baseKcal, bmr, loadOf, smoothings, today)
+    }
+    if (own.isNotEmpty() || incoming.isNotEmpty() || plan != null) {
+        NightCard {
+            if (incoming.isNotEmpty()) {
+                Eyebrow("Objectif ajusté")
+                incoming.forEach { sm ->
+                    val v = sm.shifts[day] ?: 0
+                    val why = if (sm.kind == SmoothingKind.BANK) "mis de côté pour la sortie du ${dayLabel(sm.sourceDay)}"
+                    else "compensation de l'écart du ${dayLabel(sm.sourceDay)}"
+                    Text("${signed(v)} kcal : $why", style = MaterialTheme.typography.bodySmall.merge(NumberStyle))
+                }
+                Text(
+                    "Protéines inchangées : la baisse porte sur les glucides et les lipides. Aucun repas à sauter.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Night.Muted,
+                )
+            }
+            if (own.isNotEmpty()) {
+                if (incoming.isNotEmpty()) HorizontalDivider(color = Night.Line)
+                Eyebrow(if (own.any { it.kind == SmoothingKind.BANK }) "Sortie prévue" else "Écart du jour")
+                own.forEach { sm ->
+                    val others = sm.shifts.filterKeys { it != day }.toSortedMap()
+                    val text = when (sm.kind) {
+                        SmoothingKind.IGNORED -> "Écart de ${signed(sm.absorbed)} kcal laissé filer, sans compensation."
+                        SmoothingKind.BANK -> "${signed(sm.shifts[day] ?: 0)} kcal mis de côté : " +
+                            others.entries.joinToString(", ") { "${dayLabel(it.key)} ${signed(it.value)}" } +
+                            if (sm.absorbed > 0) ". ${sm.absorbed} kcal laissés filer." else "."
+                        SmoothingKind.CATCH_UP -> "Écart de ${signed(sm.absorbed)} kcal réparti : " +
+                            others.entries.joinToString(", ") { "${dayLabel(it.key)} ${signed(it.value)}" } +
+                            (sm.absorbed + others.values.sum()).let { rest -> if (rest > 0) ". $rest kcal laissés filer." else "." }
+                    }
+                    Text(text, style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { MealPlanStore.removeSmoothings(day) }) { Text("Annuler l'ajustement") }
+            }
+            if (plan != null) {
+                if (own.isNotEmpty() || incoming.isNotEmpty()) HorizontalDivider(color = Night.Line)
+                Eyebrow(if (future) "Sortie à venir" else "Écart", color = Night.AccentText)
+                Text(
+                    if (future) "Ce jour-là, ${signed(pending)} kcal au-dessus de l'objectif."
+                    else "${signed(pending)} kcal au-dessus de l'objectif ce jour-là.",
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (plan.smoothed > 0) {
+                    Text(
+                        (if (future) "Proposition : mettre de côté " else "Proposition : alléger ") +
+                            plan.shifts.filterKeys { it != day }.toSortedMap().entries.joinToString(", ") { "${dayLabel(it.key)} ${signed(it.value)}" } +
+                            " kcal.",
+                        style = MaterialTheme.typography.bodySmall.merge(NumberStyle),
+                    )
+                    if (plan.left > 0) {
+                        Text(
+                            "Les ${plan.left} kcal restants ne sont pas compensés : un repas isolé ne change pas la tendance de poids.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Night.Muted,
+                        )
+                    }
+                } else {
+                    Text(
+                        "Pas de jour de repos dans les jours qui viennent pour compenser sans gêner l'entraînement : mieux vaut laisser filer.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Night.Muted,
+                    )
+                }
+                Text(
+                    "Au plus −10 % par jour, seulement les jours de repos (−5 % les jours d'entraînement facile), jamais sous le " +
+                        "métabolisme de base, protéines inchangées. Pas de repas sauté ni de séance « pour brûler ».",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Night.Muted,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = {
+                        MealPlanStore.addSmoothing(com.mathieu.madtrainer.data.Smoothing(day, SmoothingKind.IGNORED, pending))
+                    }) { Text("Laisser filer") }
+                    if (plan.smoothed > 0) {
+                        TextButton(onClick = {
+                            val kind = if (future) SmoothingKind.BANK else SmoothingKind.CATCH_UP
+                            MealPlanStore.addSmoothing(MealBalance.record(day, kind, pending, plan))
+                        }) { Text(if (future) "Mettre de côté" else "Répartir") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Choix d'un repas pris dehors (estimations moyennes) et de sa taille. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OutingPicker(slot: MealSlot, onPick: (Food, Double) -> Unit, onDismiss: () -> Unit) {
+    var size by remember { mutableStateOf(1.0) }
+    val outings = remember { MealPlan.catalog.filter { it.category == FoodCategory.OUTING } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Repas pris dehors · ${slot.label}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Estimation moyenne d'un repas entier : inutile de tout peser, un ordre de grandeur suffit.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Night.Muted,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MealPlan.outingSizes.forEach { (label, s) ->
+                        FilterChip(selected = size == s, onClick = { size = s }, label = { Text(label) })
+                    }
+                }
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
+                    items(outings, key = { it.id }) { f ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onPick(f, size) }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(f.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Text(
+                                "≈ ${((f.kcal * size) / 10).roundToInt() * 10} kcal",
+                                style = MaterialTheme.typography.labelMedium.merge(NumberStyle),
+                                color = Night.Muted,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Fermer") } },
     )
 }

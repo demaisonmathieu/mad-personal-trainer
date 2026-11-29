@@ -32,7 +32,12 @@ object MealPlanStore {
     @Synchronized
     private fun update(change: (MealPlanState) -> MealPlanState) {
         val today = LocalDate.now().toEpochDay()
-        val next = change(_state.value).let { s -> s.copy(days = s.days.filter { it.epochDay > today - KEEP_DAYS }) }
+        val next = change(_state.value).let { s ->
+            s.copy(
+                days = s.days.filter { it.epochDay > today - KEEP_DAYS },
+                smoothings = s.smoothings.filter { it.sourceDay > today - KEEP_DAYS },
+            )
+        }
         _state.value = next
         val f = file ?: return
         val text = json.encodeToString(MealPlanState.serializer(), next)
@@ -73,6 +78,18 @@ object MealPlanStore {
         val id = nextId(_state.value)
         editDay(day) { it + MealPlan.defaultEntry(id, food, slot) }
     }
+
+    /** Repas pris dehors : une fraction de repas ([MealPlan.outingSizes]). */
+    fun addOuting(day: Long, food: Food, slot: MealSlot, size: Double) {
+        val id = nextId(_state.value)
+        editDay(day) { it + FoodEntry(id, food.id, slot, size, inUnits = true) }
+    }
+
+    /** Enregistre la compensation (ou l'abandon) de l'écart du jour [Smoothing.sourceDay]. */
+    fun addSmoothing(s: Smoothing) = update { it.copy(smoothings = it.smoothings + s) }
+
+    /** Annule toutes les compensations liées à l'écart du jour [sourceDay]. */
+    fun removeSmoothings(sourceDay: Long) = update { s -> s.copy(smoothings = s.smoothings.filter { it.sourceDay != sourceDay }) }
 
     fun replace(day: Long, entry: FoodEntry) = editDay(day) { list -> list.map { if (it.id == entry.id) entry else it } }
 

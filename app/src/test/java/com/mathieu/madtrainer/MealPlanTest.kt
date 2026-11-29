@@ -2,14 +2,24 @@ package com.mathieu.madtrainer
 
 import com.mathieu.madtrainer.coach.Sex
 import com.mathieu.madtrainer.data.ActivityLevel
+import com.mathieu.madtrainer.coach.StrengthSession
 import com.mathieu.madtrainer.data.CalorieGoal
+import com.mathieu.madtrainer.data.DayLoad
 import com.mathieu.madtrainer.data.FoodEntry
+import com.mathieu.madtrainer.data.MealBalance
 import com.mathieu.madtrainer.data.MealPlan
 import com.mathieu.madtrainer.data.MealSlot
 import com.mathieu.madtrainer.data.NutritionTargets
+import com.mathieu.madtrainer.data.Smoothing
+import com.mathieu.madtrainer.data.SmoothingKind
+import com.mathieu.madtrainer.data.StepMode
+import com.mathieu.madtrainer.data.Workout
+import com.mathieu.madtrainer.data.WorkoutStep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
 
 class MealPlanTest {
     private val man = NutritionTargets(Sex.MALE, 30, 80.0, 180, ActivityLevel.MODERATE, CalorieGoal.MAINTAIN)
@@ -126,5 +136,99 @@ class MealPlanTest {
             val kcal = MealPlan.total(entries, foods).kcal
             assertTrue("${tpl.name} : $kcal kcal", kcal in 2150.0..2850.0)
         }
+    }
+
+    // --- Écarts ---
+
+    @Test
+    fun catchUpSpreadsOnRestDaysFirstAndNeverOnHardDays() {
+        val load = { d: Long -> when (d) { 11L -> DayLoad.HARD; 13L -> DayLoad.EASY; else -> DayLoad.REST } }
+        val p = MealBalance.catchUp(10, 700, 2500, 1780, load, emptyList(), today = 10)
+        assertEquals(null, p.shifts[11L])
+        assertEquals(-250, p.shifts[12L]) // −10 %
+        assertEquals(-250, p.shifts[14L])
+        assertEquals(-120, p.shifts[13L]) // jour facile : −5 %, arrondi à 10
+        assertEquals(620, p.smoothed)
+        assertEquals(80, p.left)
+    }
+
+    @Test
+    fun catchUpIsCappedAndRespectsBmrAndExistingCuts() {
+        val rest = { _: Long -> DayLoad.REST }
+        val big = MealBalance.catchUp(10, 2000, 2500, 1780, rest, emptyList(), today = 10)
+        assertEquals(1000, big.smoothed) // 4 × 250, et jamais plus de 1 000
+        assertEquals(1000, big.left)
+        // Objectif proche du métabolisme de base : 1 900 − 1 780 = 120 kcal au plus
+        val nearBmr = MealBalance.catchUp(10, 300, 1900, 1780, rest, emptyList(), today = 10)
+        assertTrue(nearBmr.shifts.values.all { it >= -120 })
+        // Jour déjà allégé de 250 : plus de baisse possible ce jour-là
+        val existing = listOf(Smoothing(9, SmoothingKind.CATCH_UP, 500, mapOf(12L to -250)))
+        val p = MealBalance.catchUp(10, 400, 2500, 1780, rest, existing, today = 10)
+        assertEquals(null, p.shifts[12L])
+        // Jours passés exclus
+        val late = MealBalance.catchUp(10, 400, 2500, 1780, rest, emptyList(), today = 13)
+        assertEquals(setOf(13L, 14L), late.shifts.keys)
+    }
+
+    @Test
+    fun bankAndPendingExcess() {
+        val rest = { _: Long -> DayLoad.REST }
+        val p = MealBalance.bank(20, 600, 2500, 1780, rest, emptyList(), today = 18)
+        assertEquals(mapOf(18L to -150, 19L to -150, 20L to 300), p.shifts)
+        assertEquals(300, p.left)
+        val banked = MealBalance.record(20, SmoothingKind.BANK, 600, p)
+        assertEquals(0, MealBalance.pendingExcess(20, 3100.0, 2500, listOf(banked)))
+        // Après compensation, plus rien en attente ; un nouvel excès réapparaît
+        val catchUp = MealBalance.record(10, SmoothingKind.CATCH_UP, 700, MealBalance.catchUp(10, 700, 2500, 1780, rest, emptyList(), 10))
+        assertEquals(0, MealBalance.pendingExcess(10, 3200.0, 2500, listOf(catchUp)))
+        assertEquals(400, MealBalance.pendingExcess(10, 3600.0, 2500, listOf(catchUp)))
+        assertEquals(-180, MealBalance.shiftOn(listOf(catchUp, banked), 11)) // 700 = 180 + 180 + 170 + 170
+    }
+
+    @Test
+    fun adjustedGoalKeepsProtein() {
+        val base = MealPlan.macroGrams(man)
+        val g = MealBalance.goalFor(man, -250)
+        assertEquals(base.protein, g.protein, 0.01)
+        assertEquals(base.kcal - 250, g.kcal, 0.01)
+        assertEquals(g.kcal, g.protein * 4 + g.carbs * 4 + g.fat * 9, 0.5)
+        assertTrue(g.carbs < base.carbs && g.fat < base.fat)
+    }
+
+    @Test
+    fun plannedLoad() {
+        val warm = WorkoutStep("Échauffement", 300, StepMode.RESISTANCE, 3.0)
+        val intervals = Workout(
+            name = "Fractionné",
+            steps = listOf(warm) + List(3) { listOf(WorkoutStep("Vite", 120, StepMode.RESISTANCE, 8.0), WorkoutStep("Récup", 120, StepMode.RESISTANCE, 3.0)) }.flatten(),
+            planWeek = 2,
+            planDay = "Mercredi",
+        )
+        val steady = Workout(name = "Endurance", steps = listOf(warm, WorkoutStep("Bloc", 2400, StepMode.RESISTANCE, 5.0)), planWeek = 2, planDay = "Vendredi")
+        val long = Workout(name = "Sortie longue", steps = listOf(WorkoutStep("Long", 80 * 60, StepMode.HR_ZONE, 2.0)))
+        assertEquals(DayLoad.HARD, MealBalance.workoutLoad(intervals))
+        assertEquals(DayLoad.EASY, MealBalance.workoutLoad(steady))
+        assertEquals(DayLoad.HARD, MealBalance.workoutLoad(long))
+
+        val monday = LocalDate.of(2026, 11, 23)
+        val created = monday.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val week2 = monday.plusDays(7).toEpochDay()
+        val custom = listOf(StrengthSession(name = "Gainage", day = "Lundi"))
+        fun at(d: Long) = MealBalance.plannedLoad(d, created, listOf(intervals, steady), emptyList(), custom)
+        assertEquals(DayLoad.EASY, at(week2)) // renfo perso du lundi
+        assertEquals(DayLoad.REST, at(week2 + 1))
+        assertEquals(DayLoad.HARD, at(week2 + 2))
+        assertEquals(DayLoad.EASY, at(week2 + 4))
+        assertEquals(DayLoad.REST, at(monday.toEpochDay() + 2)) // semaine 1 : rien de prévu le mercredi
+    }
+
+    @Test
+    fun outingsAreNotInShoppingList() {
+        val foods = MealPlan.foodsById(emptyList())
+        val outings = MealPlan.catalog.filter { it.category == com.mathieu.madtrainer.data.FoodCategory.OUTING }
+        assertTrue(outings.size >= 10)
+        val list = MealPlan.shoppingList(listOf(FoodEntry(1, "out_pizza", MealSlot.DINNER, 1.0, inUnits = true), FoodEntry(2, "rice", MealSlot.LUNCH, 200.0)), foods)
+        assertEquals(listOf("rice"), list.map { it.food.id })
+        assertEquals(900.0, MealPlan.nutrients(FoodEntry(1, "out_pizza", MealSlot.DINNER, 1.0, inUnits = true), foods.getValue("out_pizza")).kcal, 0.01)
     }
 }

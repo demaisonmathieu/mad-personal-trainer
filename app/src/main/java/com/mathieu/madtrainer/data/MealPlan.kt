@@ -43,6 +43,7 @@ enum class FoodCategory(val label: String) {
     VEGETABLE("Légumes"),
     FAT("Matières grasses"),
     OTHER("Autres"),
+    OUTING("Sorties"),
 }
 
 /** Aliment, valeurs pour 100 g ; [unitGrams] > 0 permet de compter en unités (1 œuf, 1 tranche…). */
@@ -103,6 +104,8 @@ data class MealPlanState(
     val days: List<MealDay> = emptyList(),
     /** Liste de courses : aliments cochés, par lundi de la semaine (epochDay). */
     val shoppingChecked: Map<Long, List<String>> = emptyMap(),
+    /** Compensations d'écarts et sorties prévues (voir [MealBalance]). */
+    val smoothings: List<Smoothing> = emptyList(),
 )
 
 object MealPlan {
@@ -298,7 +301,33 @@ object MealPlan {
         f("sugar", "Sucre", FoodCategory.OTHER, 400.0, 0.0, 100.0, 0.0, "morceau", 5.0),
         f("wine", "Vin rouge", FoodCategory.OTHER, 85.0, 0.1, 2.6, 0.0, "verre", 125.0),
         f("beer", "Bière blonde", FoodCategory.OTHER, 42.0, 0.4, 3.5, 0.0, "demi", 250.0),
+    ) + outings()
+
+    private fun o(id: String, name: String, kcal: Double, p: Double, g: Double, l: Double) =
+        Food(id, name, FoodCategory.OUTING, kcal, p, g, l, "repas", 100.0)
+
+    /**
+     * Repas pris dehors, estimation moyenne d'un repas entier (100 g = 1 repas) ; la taille se règle en
+     * fraction de repas (petit ×0,75, copieux ×1,3). L'alcool compte dans les kcal, pas dans les macros.
+     */
+    private fun outings(): List<Food> = listOf(
+        o("out_pizza", "Pizza au restaurant", 900.0, 38.0, 105.0, 34.0),
+        o("out_burger", "Burger et frites", 1100.0, 40.0, 110.0, 55.0),
+        o("out_kebab", "Kebab et frites", 1200.0, 50.0, 120.0, 58.0),
+        o("out_brasserie", "Brasserie : plat et dessert", 1100.0, 50.0, 90.0, 60.0),
+        o("out_menu", "Menu entrée, plat, dessert", 1270.0, 50.0, 120.0, 65.0),
+        o("out_sushi", "Sushis (plateau de 18 pièces)", 700.0, 30.0, 110.0, 15.0),
+        o("out_creperie", "Crêperie : 2 galettes et 1 crêpe", 1100.0, 40.0, 120.0, 50.0),
+        o("out_asian", "Restaurant asiatique : plat et riz", 830.0, 35.0, 105.0, 30.0),
+        o("out_pasta", "Pâtes à la carbonara (restaurant)", 890.0, 32.0, 100.0, 40.0),
+        o("out_raclette", "Raclette ou fondue", 1280.0, 55.0, 85.0, 80.0),
+        o("out_apero", "Apéro : 2 verres et grignotage", 630.0, 15.0, 35.0, 30.0),
+        o("out_party", "Repas de fête (avec boissons)", 1900.0, 70.0, 150.0, 95.0),
+        o("out_dessert", "Dessert au restaurant", 440.0, 6.0, 55.0, 22.0),
     )
+
+    /** Tailles proposées pour un repas pris dehors. */
+    val outingSizes: List<Pair<String, Double>> = listOf("Petit" to 0.75, "Normal" to 1.0, "Copieux" to 1.3)
 
     fun foodsById(custom: List<Food>): Map<String, Food> = (catalog + custom).associateBy { it.id }
 
@@ -352,7 +381,7 @@ object MealPlan {
     /** Liste de courses : quantités cumulées par aliment, triées par rayon puis par nom. */
     fun shoppingList(entries: List<FoodEntry>, foods: Map<String, Food>): List<ShoppingItem> =
         entries.groupBy { it.foodId }.mapNotNull { (id, list) ->
-            val f = foods[id] ?: return@mapNotNull null
+            val f = foods[id]?.takeIf { it.category != FoodCategory.OUTING } ?: return@mapNotNull null
             val grams = list.sumOf { grams(it, f) }
             if (grams <= 0) return@mapNotNull null
             val conv = purchase[id]

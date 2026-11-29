@@ -57,6 +57,8 @@ import com.mathieu.madtrainer.data.TrainingLoad
 import com.mathieu.madtrainer.data.SessionExtension
 import com.mathieu.madtrainer.data.TrendReport
 import com.mathieu.madtrainer.data.BodyStats
+import com.mathieu.madtrainer.data.Food
+import com.mathieu.madtrainer.data.FoodEstimator
 import com.mathieu.madtrainer.data.Vma
 import com.mathieu.madtrainer.data.HydrationStore
 import com.mathieu.madtrainer.health.HydrationReminder
@@ -957,6 +959,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .onSuccess { saveReport(rec, it) }
                 .onFailure { _reportAi.value = ReportAiState.Error(rec.id, it.message ?: "Échec de l'appel à l'API") }
         }
+    }
+
+    /**
+     * Calories et macros d'un aliment décrit en texte libre : l'IA si une clé est configurée (plats composés),
+     * sinon ou en cas d'échec, le catalogue d'aliments.
+     */
+    suspend fun estimateFood(text: String, foods: Collection<Food>): FoodEstimator.Estimate? {
+        val s = settingsStore.settings.value
+        if (s.anthropicKey.isNotBlank()) {
+            runCatching { AnthropicClient.complete(s.anthropicKey, s.anthropicModel, FoodEstimator.prompt(text), maxTokens = 300) }
+                .getOrNull()?.let(FoodEstimator::parse)?.let { return it }
+        }
+        return FoodEstimator.local(text, foods)
     }
 
     /** Réponse de l'IA collée à la main. */

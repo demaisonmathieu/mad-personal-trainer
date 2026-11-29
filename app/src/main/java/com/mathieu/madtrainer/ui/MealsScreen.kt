@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -50,6 +52,8 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +86,7 @@ import com.mathieu.madtrainer.data.DayLoad
 import com.mathieu.madtrainer.data.Food
 import com.mathieu.madtrainer.data.FoodCategory
 import com.mathieu.madtrainer.data.FoodEntry
+import com.mathieu.madtrainer.data.FoodEstimator
 import com.mathieu.madtrainer.data.MealBalance
 import com.mathieu.madtrainer.data.MealPlan
 import com.mathieu.madtrainer.data.MealPlanStore
@@ -92,6 +97,9 @@ import com.mathieu.madtrainer.data.SmoothingKind
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.LocalTime
 import kotlin.math.atan2
 import kotlin.math.roundToInt
 
@@ -117,6 +125,7 @@ fun MealsScreen(vm: AppViewModel) {
     var weekTemplate by remember { mutableStateOf<MealPlan.Template?>(null) }
     var confirmClearWeek by remember { mutableStateOf(false) }
     var outingFor by remember { mutableStateOf<MealSlot?>(null) }
+    var quickFor by remember { mutableStateOf<Pair<MealSlot, String>?>(null) }
 
     val lastWeight = BodyStats.latest(body.measures)?.weightKg
     val targets = MealPlanStore.targetsFor(state, profile, lastWeight)
@@ -286,9 +295,20 @@ fun MealsScreen(vm: AppViewModel) {
             slot = slot,
             customFoods = state.customFoods,
             onPick = { MealPlanStore.add(day, it, slot); addTo = null },
-            onCreate = { MealPlanStore.addCustomFood(it) },
+            onCreate = { MealPlanStore.addNewFood(day, it, slot); addTo = null },
+            onQuick = { text -> quickFor = slot to text; addTo = null },
             onDeleteCustom = { MealPlanStore.removeCustomFood(it) },
             onDismiss = { addTo = null },
+        )
+    }
+    quickFor?.let { (slot, text) ->
+        QuickFoodDialog(
+            vm = vm,
+            initialSlot = slot,
+            initialText = text,
+            foods = foods.values,
+            onSave = { food, s -> MealPlanStore.addNewFood(day, food, s); quickFor = null },
+            onDismiss = { quickFor = null },
         )
     }
     pendingTemplate?.let { tpl ->
@@ -605,17 +625,39 @@ fun TodayMealsCard(vm: AppViewModel, onOpen: () -> Unit) {
     val foods = remember(state.customFoods) { MealPlan.foodsById(state.customFoods) }
     val entries = MealPlanStore.entries(state, today)
     val goal = MealBalance.goalFor(targets, MealBalance.shiftOn(state.smoothings, today))
+    var quick by remember { mutableStateOf(false) }
     DashboardCard(goal, MealPlan.total(entries, foods), MealPlan.bySlot(entries, foods)) {
-        Row(Modifier.fillMaxWidth().clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Repas du jour", style = MaterialTheme.typography.titleSmall)
-                if (entries.isEmpty()) {
-                    Text("Rien de prévu aujourd'hui · toucher pour composer", style = MaterialTheme.typography.labelSmall, color = Night.Muted)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Repas du jour", style = MaterialTheme.typography.titleSmall)
+                    if (entries.isEmpty()) {
+                        Text("Rien de prévu aujourd'hui · toucher pour composer", style = MaterialTheme.typography.labelSmall, color = Night.Muted)
+                    }
                 }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Ouvrir les repas", tint = Night.Muted)
             }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Ouvrir les repas", tint = Night.Muted)
+            IconButton(onClick = { quick = true }) { Icon(Icons.Filled.Add, "Ajouter ce que j'ai mangé", tint = Night.Accent) }
         }
     }
+    if (quick) {
+        QuickFoodDialog(
+            vm = vm,
+            initialSlot = slotAt(LocalTime.now()),
+            initialText = "",
+            foods = foods.values,
+            onSave = { food, slot -> MealPlanStore.addNewFood(today, food, slot); quick = false },
+            onDismiss = { quick = false },
+        )
+    }
+}
+
+/** Repas correspondant à l'heure : petit-déjeuner avant 10 h 30, déjeuner jusqu'à 15 h, collation jusqu'à 18 h 30, puis dîner. */
+private fun slotAt(t: LocalTime): MealSlot = when {
+    t < LocalTime.of(10, 30) -> MealSlot.BREAKFAST
+    t < LocalTime.of(15, 0) -> MealSlot.LUNCH
+    t < LocalTime.of(18, 30) -> MealSlot.SNACK
+    else -> MealSlot.DINNER
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -994,7 +1036,9 @@ private fun EntryRow(e: FoodEntry, f: Food, onChange: (FoodEntry) -> Unit, onRem
             IconButton(onClick = { if (e.quantity - step > 0) onChange(e.copy(quantity = e.quantity - step)) }) { Icon(Icons.Filled.Remove, "Moins") }
             QuantityField(e, Modifier.width(80.dp), onChange)
             IconButton(onClick = { onChange(e.copy(quantity = e.quantity + step)) }) { Icon(Icons.Filled.Add, "Plus") }
-            if (f.unitGrams > 0) {
+            if (MealPlan.isPortionFood(f)) {
+                Text("  portion" + if (e.quantity > 1) "s" else "", color = Night.Muted)
+            } else if (f.unitGrams > 0) {
                 TextButton(onClick = { onChange(MealPlan.toggleUnits(e, f)) }) {
                     Text(if (e.inUnits) "${f.unitName} (${f.unitGrams.roundToInt()} g)" else "grammes", maxLines = 1)
                 }
@@ -1031,6 +1075,7 @@ private fun FoodPicker(
     customFoods: List<Food>,
     onPick: (Food) -> Unit,
     onCreate: (Food) -> Unit,
+    onQuick: (String) -> Unit,
     onDeleteCustom: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1038,7 +1083,7 @@ private fun FoodPicker(
     var category by rememberSaveable { mutableStateOf<FoodCategory?>(null) }
     var creating by remember { mutableStateOf(false) }
     val collator = remember { java.text.Collator.getInstance(Locale.FRANCE).apply { strength = java.text.Collator.PRIMARY } }
-    val all = remember(customFoods) { customFoods + MealPlan.catalog.sortedWith { a, b -> collator.compare(a.name, b.name) } }
+    val all = remember(customFoods) { customFoods.filter { !it.quick } + MealPlan.catalog.sortedWith { a, b -> collator.compare(a.name, b.name) } }
     val shown = all.filter { f ->
         (category == null || f.category == category) && (query.isBlank() || matches(f.name, query))
     }
@@ -1064,6 +1109,13 @@ private fun FoodPicker(
                         FilterChip(selected = category == c, onClick = { category = if (category == c) null else c }, label = { Text(c.label) })
                     }
                 }
+                TextButton(onClick = { onQuick(query.trim()) }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Bolt, null)
+                    Text(
+                        if (query.isBlank()) "  Saisie rapide : nom + calories (calcul auto)" else "  Ajouter « ${query.trim()} » avec ses calories",
+                        maxLines = 1,
+                    )
+                }
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
                     items(shown, key = { it.id }) { f ->
                         Row(
@@ -1073,8 +1125,9 @@ private fun FoodPicker(
                             Column(Modifier.weight(1f)) {
                                 Text(f.name + if (f.custom) " ★" else "", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    "${f.kcal.roundToInt()} kcal · P ${BodyStats.fmt(f.protein)} · G ${BodyStats.fmt(f.carbs)} · L ${BodyStats.fmt(f.fat)} /100 g" +
-                                        (f.unitName?.let { " · 1 $it = ${f.unitGrams.roundToInt()} g" } ?: ""),
+                                    "${f.kcal.roundToInt()} kcal · P ${BodyStats.fmt(f.protein)} · G ${BodyStats.fmt(f.carbs)} · L ${BodyStats.fmt(f.fat)}" +
+                                        if (MealPlan.isPortionFood(f)) " par portion"
+                                        else " /100 g" + (f.unitName?.let { " · 1 $it = ${f.unitGrams.roundToInt()} g" } ?: ""),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Night.Muted,
                                 )
@@ -1171,6 +1224,130 @@ private fun CustomFoodDialog(onSave: (Food) -> Unit, onDismiss: () -> Unit) {
                     )
                 },
             ) { Text("Enregistrer") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
+    )
+}
+
+/**
+ * Saisie rapide de ce qui a été mangé : un nom (« 2 tranches de pizza ») et ses calories. Les calories se calculent
+ * toutes seules d'après le catalogue pendant la saisie ; « Estimer » interroge l'IA (si une clé est configurée)
+ * pour les plats composés. Les valeurs saisies à la main l'emportent toujours.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuickFoodDialog(
+    vm: AppViewModel,
+    initialSlot: MealSlot,
+    initialText: String,
+    foods: Collection<Food>,
+    onSave: (Food, MealSlot) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val settings by vm.settingsStore.settings.collectAsStateWithLifecycle()
+    val hasAi = settings.anthropicKey.isNotBlank()
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(initialText) }
+    var kcal by remember { mutableStateOf("") }
+    var protein by remember { mutableStateOf("") }
+    var carbs by remember { mutableStateOf("") }
+    var fat by remember { mutableStateOf("") }
+    var slot by remember { mutableStateOf(initialSlot) }
+    var keep by remember { mutableStateOf(false) }
+    var auto by remember { mutableStateOf<FoodEstimator.Estimate?>(null) }
+    var estimating by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    // Estimation hors ligne pendant la frappe (remplacée par celle de l'IA si on la demande)
+    LaunchedEffect(name) {
+        failed = false
+        delay(300)
+        auto = FoodEstimator.local(name, foods)
+    }
+    fun num(s: String) = s.replace(',', '.').toDoubleOrNull()
+    val a = auto?.nutrients
+    val p = num(protein) ?: a?.protein ?: 0.0
+    val c = num(carbs) ?: a?.carbs ?: 0.0
+    val l = num(fat) ?: a?.fat ?: 0.0
+    val typedMacros = listOf(protein, carbs, fat).any { num(it) != null }
+    val k = num(kcal) ?: if (typedMacros) p * 4 + c * 4 + l * 9 else a?.kcal ?: 0.0
+    val valid = name.isNotBlank() && k > 0
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Ajouter ce que j'ai mangé") },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.heightIn(max = 460.dp)) {
+                item {
+                    OutlinedTextField(
+                        name, { name = it },
+                        label = { Text("Aliment et quantité") },
+                        placeholder = { Text("ex. 150 g de riz, 2 œufs, part de lasagnes") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            when {
+                                estimating -> "Estimation en cours…"
+                                failed -> "Pas d'estimation : précise l'aliment ou saisis les calories."
+                                auto != null -> "≈ ${auto!!.nutrients.kcal.roundToInt()} kcal · ${auto!!.source}"
+                                name.isBlank() -> "Les calories se calculent automatiquement."
+                                else -> "Aliment inconnu du catalogue" + if (hasAi) " : touche Estimer." else " : saisis les calories."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Night.Muted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (estimating) {
+                            CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        } else if (hasAi) {
+                            TextButton(
+                                enabled = name.isNotBlank(),
+                                onClick = {
+                                    estimating = true
+                                    scope.launch {
+                                        val e = vm.estimateFood(name, foods)
+                                        estimating = false
+                                        failed = e == null
+                                        if (e != null) {
+                                            auto = e
+                                            kcal = ""; protein = ""; carbs = ""; fat = ""
+                                        }
+                                    }
+                                },
+                            ) { Text("Estimer (IA)") }
+                        }
+                    }
+                }
+                item { DialogNumber("kcal (auto : ${k.roundToInt()})", kcal, Modifier.fillMaxWidth()) { kcal = it } }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        DialogNumber("Prot. ${BodyStats.fmt(p)}", protein, Modifier.weight(1f)) { protein = it }
+                        DialogNumber("Gluc. ${BodyStats.fmt(c)}", carbs, Modifier.weight(1f)) { carbs = it }
+                        DialogNumber("Lip. ${BodyStats.fmt(l)}", fat, Modifier.weight(1f)) { fat = it }
+                    }
+                }
+                item {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MealSlot.entries.forEach { s -> FilterChip(selected = slot == s, onClick = { slot = s }, label = { Text(s.label) }) }
+                    }
+                }
+                item {
+                    Row(Modifier.fillMaxWidth().clickable { keep = !keep }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(keep, { keep = it })
+                        Text("Garder dans mes aliments", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valid && !estimating,
+                onClick = {
+                    onSave(MealPlan.quickFood("custom_${System.currentTimeMillis()}", name, k, p, c, l, keep), slot)
+                },
+            ) { Text("Ajouter ${k.roundToInt()} kcal") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
     )

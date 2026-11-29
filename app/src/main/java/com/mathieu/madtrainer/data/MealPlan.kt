@@ -59,6 +59,8 @@ data class Food(
     val unitName: String? = null,
     val unitGrams: Double = 0.0,
     val custom: Boolean = false,
+    /** Saisie rapide : valeurs d'une portion (stockées « pour 100 g » avec une unité « portion » de 100 g), hors catalogue et courses. */
+    val quick: Boolean = false,
 )
 
 /** Aliment ajouté à un repas ; [quantity] en grammes, ou en unités si [inUnits]. */
@@ -173,6 +175,29 @@ object MealPlan {
         e.inUnits -> e.copy(inUnits = false, quantity = (e.quantity * f.unitGrams).roundToInt().toDouble())
         else -> e.copy(inUnits = true, quantity = maxOf(0.5, (e.quantity / f.unitGrams * 2).roundToInt() / 2.0))
     }
+
+    /**
+     * Aliment saisi par portion (nom + calories mangées, macros facultatives) : une unité « portion » de 100 g
+     * porte les valeurs de la portion, si bien qu'une entrée de 1 portion compte exactement [kcal].
+     * [keep] le range dans les aliments perso ; sinon il ne sert qu'à cette entrée.
+     */
+    fun quickFood(id: String, name: String, kcal: Double, protein: Double, carbs: Double, fat: Double, keep: Boolean): Food =
+        Food(
+            id = id,
+            name = name.trim(),
+            category = FoodCategory.OTHER,
+            kcal = kcal,
+            protein = protein,
+            carbs = carbs,
+            fat = fat,
+            unitName = "portion",
+            unitGrams = 100.0,
+            custom = keep,
+            quick = !keep,
+        )
+
+    /** Aliment compté par portion (saisie rapide) : ses valeurs sont celles d'une portion. */
+    fun isPortionFood(f: Food): Boolean = (f.quick || f.custom) && f.unitName == "portion" && f.unitGrams == 100.0
 
     // --- Catalogue ---
 
@@ -381,7 +406,7 @@ object MealPlan {
     /** Liste de courses : quantités cumulées par aliment, triées par rayon puis par nom. */
     fun shoppingList(entries: List<FoodEntry>, foods: Map<String, Food>): List<ShoppingItem> =
         entries.groupBy { it.foodId }.mapNotNull { (id, list) ->
-            val f = foods[id]?.takeIf { it.category != FoodCategory.OUTING } ?: return@mapNotNull null
+            val f = foods[id]?.takeIf { it.category != FoodCategory.OUTING && !it.quick } ?: return@mapNotNull null
             val grams = list.sumOf { grams(it, f) }
             if (grams <= 0) return@mapNotNull null
             val conv = purchase[id]

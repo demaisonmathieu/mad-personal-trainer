@@ -33,9 +33,13 @@ object MealPlanStore {
     private fun update(change: (MealPlanState) -> MealPlanState) {
         val today = LocalDate.now().toEpochDay()
         val next = change(_state.value).let { s ->
+            val days = s.days.filter { it.epochDay > today - KEEP_DAYS }
+            val used = days.flatMapTo(HashSet<String>()) { d -> d.entries.map { it.foodId } }
             s.copy(
-                days = s.days.filter { it.epochDay > today - KEEP_DAYS },
+                days = days,
                 smoothings = s.smoothings.filter { it.sourceDay > today - KEEP_DAYS },
+                // Les saisies rapides n'existent que par leur entrée : on les oublie quand elle disparaît.
+                customFoods = s.customFoods.filter { !it.quick || it.id in used },
             )
         }
         _state.value = next
@@ -77,6 +81,15 @@ object MealPlanStore {
     fun add(day: Long, food: Food, slot: MealSlot) {
         val id = nextId(_state.value)
         editDay(day) { it + MealPlan.defaultEntry(id, food, slot) }
+    }
+
+    /** Crée un aliment (perso ou saisie rapide) et l'ajoute aussitôt au repas [slot] du jour [day]. */
+    fun addNewFood(day: Long, food: Food, slot: MealSlot) = update { s ->
+        val entry = MealPlan.defaultEntry(nextId(s), food, slot)
+        s.copy(
+            customFoods = s.customFoods.filter { it.id != food.id } + food,
+            days = s.days.filter { it.epochDay != day } + MealDay(day, entries(s, day) + entry),
+        )
     }
 
     /** Repas pris dehors : une fraction de repas ([MealPlan.outingSizes]). */

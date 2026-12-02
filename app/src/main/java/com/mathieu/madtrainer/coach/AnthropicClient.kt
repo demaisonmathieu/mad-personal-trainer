@@ -40,6 +40,37 @@ object AnthropicClient {
         return text
     }
 
+    /** Envoie une photo (JPEG en base64) suivie du [prompt] et renvoie la réponse texte. */
+    suspend fun completeWithImage(apiKey: String, model: String, prompt: String, jpegBase64: String, maxTokens: Int = 4000): String {
+        val messages = buildJsonArray {
+            add(
+                buildJsonObject {
+                    put("role", "user")
+                    put(
+                        "content",
+                        buildJsonArray {
+                            add(
+                                buildJsonObject {
+                                    put("type", "image")
+                                    put(
+                                        "source",
+                                        buildJsonObject {
+                                            put("type", "base64")
+                                            put("media_type", "image/jpeg")
+                                            put("data", jpegBase64)
+                                        },
+                                    )
+                                },
+                            )
+                            add(buildJsonObject { put("type", "text"); put("text", prompt) })
+                        },
+                    )
+                },
+            )
+        }
+        return callOnce(apiKey, model, messages, maxTokens).first
+    }
+
     private suspend fun callOnce(
         apiKey: String,
         model: String,

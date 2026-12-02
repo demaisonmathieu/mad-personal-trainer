@@ -1,6 +1,16 @@
 package com.mathieu.madtrainer.ui
 
 import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material3.OutlinedButton
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -307,6 +317,7 @@ fun MealsScreen(vm: AppViewModel) {
             initialSlot = slot,
             initialText = text,
             foods = foods.values,
+            day = day,
             onSave = { food, s -> MealPlanStore.addNewFood(day, food, s); quickFor = null },
             onDismiss = { quickFor = null },
         )
@@ -626,6 +637,7 @@ fun TodayMealsCard(vm: AppViewModel, onOpen: () -> Unit) {
     val entries = MealPlanStore.entries(state, today)
     val goal = MealBalance.goalFor(targets, MealBalance.shiftOn(state.smoothings, today))
     var quick by remember { mutableStateOf(false) }
+    var dictateNow by remember { mutableStateOf(false) }
     DashboardCard(goal, MealPlan.total(entries, foods), MealPlan.bySlot(entries, foods)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
@@ -637,7 +649,8 @@ fun TodayMealsCard(vm: AppViewModel, onOpen: () -> Unit) {
                 }
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Ouvrir les repas", tint = Night.Muted)
             }
-            IconButton(onClick = { quick = true }) { Icon(Icons.Filled.Add, "Ajouter ce que j'ai mangé", tint = Night.Accent) }
+            IconButton(onClick = { quick = true; dictateNow = true }) { Icon(Icons.Filled.Mic, "Dicter ce que j'ai mangé", tint = Night.Accent) }
+            IconButton(onClick = { quick = true; dictateNow = false }) { Icon(Icons.Filled.Add, "Ajouter ce que j'ai mangé", tint = Night.Accent) }
         }
     }
     if (quick) {
@@ -646,8 +659,10 @@ fun TodayMealsCard(vm: AppViewModel, onOpen: () -> Unit) {
             initialSlot = slotAt(LocalTime.now()),
             initialText = "",
             foods = foods.values,
+            day = today,
             onSave = { food, slot -> MealPlanStore.addNewFood(today, food, slot); quick = false },
             onDismiss = { quick = false },
+            startDictation = dictateNow,
         )
     }
 }
@@ -1241,12 +1256,34 @@ private fun QuickFoodDialog(
     initialSlot: MealSlot,
     initialText: String,
     foods: Collection<Food>,
+    day: Long,
     onSave: (Food, MealSlot) -> Unit,
     onDismiss: () -> Unit,
+    startDictation: Boolean = false,
 ) {
     val settings by vm.settingsStore.settings.collectAsStateWithLifecycle()
     val hasAi = settings.anthropicKey.isNotBlank()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    // Repas en photo (appareil photo ou galerie, analyse par l'IA) ou dicté (IA, ou catalogue sans clé) : MealCaptureDialog
+    var capture by remember { mutableStateOf<MealCapture?>(null) }
+    var pendingShot by remember { mutableStateOf<Uri?>(null) }
+    var noDictation by remember { mutableStateOf(false) }
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) pendingShot?.let { capture = MealCapture.Photo(it) }
+    }
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) capture = MealCapture.Photo(uri)
+    }
+    val dictate = rememberDictation(onText = { capture = MealCapture.Voice(it) }, onUnavailable = { noDictation = true })
+    LaunchedEffect(Unit) { if (startDictation) dictate() }
+    fun shoot() {
+        val dir = File(context.cacheDir, "photos").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(dir, "meal_${System.currentTimeMillis()}.jpg"))
+        pendingShot = uri
+        takePicture.launch(uri)
+    }
     var name by remember { mutableStateOf(initialText) }
     var kcal by remember { mutableStateOf("") }
     var protein by remember { mutableStateOf("") }
@@ -1271,11 +1308,59 @@ private fun QuickFoodDialog(
     val typedMacros = listOf(protein, carbs, fat).any { num(it) != null }
     val k = num(kcal) ?: if (typedMacros) p * 4 + c * 4 + l * 9 else a?.kcal ?: 0.0
     val valid = name.isNotBlank() && k > 0
-    AlertDialog(
+    val current = capture
+    if (current != null) {
+        MealCaptureDialog(
+            vm = vm,
+            day = day,
+            initialSlot = slot,
+            foods = foods,
+            capture = current,
+            onDone = onDismiss,
+            onDismiss = { capture = null },
+        )
+    } else AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Ajouter ce que j'ai mangé") },
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.heightIn(max = 460.dp)) {
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = dictate, modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Mic, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Dicter mon repas ou ma journée")
+                            }
+                        }
+                    }
+                }
+                if (noDictation) {
+                    item { Text("Aucun service de dictée sur ce téléphone.", style = MaterialTheme.typography.labelSmall, color = Night.Bad) }
+                }
+                if (hasAi) {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = { shoot() }, modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.PhotoCamera, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Photo")
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Image, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Galerie")
+                                }
+                            }
+                        }
+                    }
+                }
                 item {
                     OutlinedTextField(
                         name, { name = it },

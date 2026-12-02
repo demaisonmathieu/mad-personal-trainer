@@ -59,6 +59,7 @@ import com.mathieu.madtrainer.data.TrendReport
 import com.mathieu.madtrainer.data.BodyStats
 import com.mathieu.madtrainer.data.Food
 import com.mathieu.madtrainer.data.FoodEstimator
+import com.mathieu.madtrainer.data.FoodPhoto
 import com.mathieu.madtrainer.data.Vma
 import com.mathieu.madtrainer.data.HydrationStore
 import com.mathieu.madtrainer.health.HydrationReminder
@@ -972,6 +973,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .getOrNull()?.let(FoodEstimator::parse)?.let { return it }
         }
         return FoodEstimator.local(text, foods)
+    }
+
+    /**
+     * Aliments d'un repas en photo (JPEG en base64) : nom, poids estimé et valeurs nutritionnelles,
+     * prises dans le catalogue quand l'aliment y figure. Erreur si pas de clé, échec de l'API ou réponse illisible.
+     */
+    suspend fun analyzeFoodPhoto(jpegBase64: String, foods: Collection<Food>): Result<List<FoodPhoto.Item>> {
+        val s = settingsStore.settings.value
+        if (s.anthropicKey.isBlank()) return Result.failure(IllegalStateException("Configure une clé API Anthropic dans Coach"))
+        return runCatching {
+            val reply = AnthropicClient.completeWithImage(s.anthropicKey, s.anthropicModel, FoodPhoto.prompt(foods), jpegBase64)
+            FoodPhoto.parse(reply, foods) ?: error("Réponse de l'IA illisible, réessaie")
+        }
+    }
+
+    /**
+     * Repas ou journée dictés : l'IA si une clé est configurée, sinon (ou si elle échoue) lecture hors ligne
+     * d'après le catalogue, avec les morceaux de phrase non reconnus.
+     */
+    suspend fun analyzeMealText(text: String, foods: Collection<Food>): FoodPhoto.Dictation {
+        val s = settingsStore.settings.value
+        if (s.anthropicKey.isNotBlank()) {
+            runCatching { AnthropicClient.complete(s.anthropicKey, s.anthropicModel, FoodPhoto.textPrompt(text, foods), maxTokens = 4000) }
+                .getOrNull()?.let { FoodPhoto.parse(it, foods) }
+                ?.let { return FoodPhoto.Dictation(it, emptyList()) }
+        }
+        return FoodPhoto.parseDictation(text, foods)
     }
 
     /** Réponse de l'IA collée à la main. */

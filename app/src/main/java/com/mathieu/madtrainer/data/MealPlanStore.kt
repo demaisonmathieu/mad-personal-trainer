@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.time.LocalDate
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 /** Planificateur de repas : état en mémoire, sauvegardé automatiquement à chaque modification. */
 object MealPlanStore {
@@ -89,6 +90,33 @@ object MealPlanStore {
         s.copy(
             customFoods = s.customFoods.filter { it.id != food.id } + food,
             days = s.days.filter { it.epochDay != day } + MealDay(day, entries(s, day) + entry),
+        )
+    }
+
+    /**
+     * Aliments reconnus sur une photo : ceux du catalogue sont ajoutés en grammes, les autres comme saisie rapide
+     * (valeurs de la portion, nom suivi du poids).
+     */
+    fun addPhotoItems(day: Long, slot: MealSlot, items: List<FoodPhoto.Item>) = update { s ->
+        var id = nextId(s)
+        val stamp = System.currentTimeMillis()
+        val newFoods = mutableListOf<Food>()
+        val newEntries = items.mapIndexed { i, item ->
+            val grams = item.grams.roundToInt().toDouble()
+            if (item.catalogId != null) {
+                FoodEntry(id++, item.catalogId, item.slot ?: slot, grams)
+            } else {
+                val n = item.nutrients(grams)
+                val food = MealPlan.quickFood(
+                    "custom_${stamp}_$i", "${item.name} (${grams.roundToInt()} g)", n.kcal, n.protein, n.carbs, n.fat, keep = false,
+                )
+                newFoods += food
+                MealPlan.defaultEntry(id++, food, item.slot ?: slot)
+            }
+        }
+        s.copy(
+            customFoods = s.customFoods + newFoods,
+            days = s.days.filter { it.epochDay != day } + MealDay(day, entries(s, day) + newEntries),
         )
     }
 

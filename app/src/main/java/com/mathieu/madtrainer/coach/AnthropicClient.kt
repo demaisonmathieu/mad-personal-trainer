@@ -23,21 +23,47 @@ object AnthropicClient {
 
     /**
      * Envoie le prompt et renvoie la réponse complète. Si la réponse est coupée par la limite de longueur
-     * (stop_reason = max_tokens), on demande la suite (jusqu'à 2 fois) en reprenant le texte déjà reçu.
+     * (stop_reason = max_tokens), on demande la suite (jusqu'à 2 fois) : le début déjà reçu est renvoyé dans un
+     * nouveau message utilisateur (les modèles récents refusent le pré-remplissage d'un message assistant),
+     * et la suite est raccordée en retirant ce que le modèle aurait répété.
      */
     suspend fun complete(apiKey: String, model: String, prompt: String, maxTokens: Int = 16000): String {
         var text = ""
         repeat(3) { attempt ->
-            val messages = buildJsonArray {
-                add(buildJsonObject { put("role", "user"); put("content", prompt) })
-                // Pré-remplissage : le modèle continue exactement là où il s'était arrêté
-                if (attempt > 0) add(buildJsonObject { put("role", "assistant"); put("content", text.trimEnd()) })
-            }
+            val content = if (attempt == 0) prompt else continuationPrompt(prompt, text)
+            val messages = buildJsonArray { add(buildJsonObject { put("role", "user"); put("content", content) }) }
             val (part, stop) = callOnce(apiKey, model, messages, maxTokens)
-            text = if (attempt == 0) part else text.trimEnd() + part
+            text = if (attempt == 0) part else joinContinuation(text, part)
             if (stop != "max_tokens") return text
         }
         return text
+    }
+
+    /** Consigne de reprise : la demande d'origine, le début de réponse déjà produit, et la suite à écrire. */
+    fun continuationPrompt(prompt: String, partial: String): String =
+        prompt +
+            "\n\n---\nTa réponse précédente a été coupée par la limite de longueur. Voici ce que tu avais déjà écrit, " +
+            "entre les balises <debut> :\n<debut>\n" + partial.trimEnd() + "\n</debut>\n" +
+            "Écris uniquement la suite, en reprenant exactement au caractère où le texte s'arrête, " +
+            "sans répéter ce qui précède, sans balise ni commentaire, dans le même format."
+
+    /**
+     * Raccorde la suite au texte déjà reçu : enlève un éventuel bloc de code ouvrant (```json), les balises
+     * de reprise, et le recouvrement si la suite recommence par la fin du texte déjà reçu.
+     */
+    fun joinContinuation(previous: String, next: String): String {
+        var tail = next.removePrefix("<debut>").removeSuffix("</debut>")
+        if (tail.trimStart().startsWith("```") && !previous.trimEnd().endsWith("```")) {
+            tail = tail.trimStart().substringAfter('\n', "")
+            if (!previous.contains("```")) tail = tail.trimEnd().removeSuffix("```").trimEnd()
+        }
+        // Recouvrement : le plus long début de la suite qui termine déjà le texte reçu (au moins 8 caractères)
+        val head = previous.trimEnd()
+        val max = minOf(head.length, tail.length, 400)
+        for (n in max downTo 8) {
+            if (head.endsWith(tail.substring(0, n))) return head + tail.substring(n)
+        }
+        return previous + tail
     }
 
     /** Envoie une photo (JPEG en base64) suivie du [prompt] et renvoie la réponse texte. */

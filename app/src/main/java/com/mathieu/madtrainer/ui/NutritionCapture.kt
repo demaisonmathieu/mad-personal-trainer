@@ -139,14 +139,14 @@ fun CaptureCard(vm: AppViewModel, day: Long, initialSlot: MealSlot, foods: Map<S
     val dictate = rememberDictation(onText = { capture = MealCapture.Voice(it) }, onUnavailable = { message = "Aucun service de dictée sur ce téléphone" })
 
     NightCard {
-        Text("Ajouter ce que j'ai mangé", style = MaterialTheme.typography.titleSmall)
+        Eyebrow("Ajouter ce que j'ai mangé")
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CaptureTile(Icons.Filled.QrCodeScanner, "Code-barres", Modifier.weight(1f)) { scan() }
             CaptureTile(Icons.Filled.PhotoCamera, "Photo", Modifier.weight(1f)) { if (hasAi) photo.camera() else askKey = true }
             CaptureTile(Icons.Filled.Mic, "Dicter", Modifier.weight(1f)) { dictate() }
             CaptureTile(Icons.Filled.Bolt, "Saisir", Modifier.weight(1f)) { quick = true }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = { if (hasAi) photo.gallery() else askKey = true }) {
                 Icon(Icons.Filled.Image, null, Modifier.size(16.dp))
                 Text("  Photo de la galerie", style = MaterialTheme.typography.labelMedium)
@@ -157,13 +157,6 @@ fun CaptureCard(vm: AppViewModel, day: Long, initialSlot: MealSlot, foods: Map<S
             }
         }
         message?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Night.Bad) }
-        if (!hasAi) {
-            Text(
-                "Photo : les aliments sont reconnus par l'IA (clé API Claude). Code-barres et dictée fonctionnent sans clé.",
-                style = MaterialTheme.typography.labelSmall,
-                color = Night.Muted,
-            )
-        }
     }
 
     val code = barcode

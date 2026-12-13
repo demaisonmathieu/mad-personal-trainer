@@ -2,11 +2,18 @@ package com.mathieu.madtrainer.ui
 
 import android.content.Intent
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -80,6 +87,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -152,13 +160,23 @@ fun MealsScreen(vm: AppViewModel) {
     val bySlot = MealPlan.bySlot(entries, foods)
     val week = MealPlan.weekStart(day)
     val weekDays = (0L..6L).map { week + it }
+    // Aliments ajoutés récemment (hors saisies rapides et sorties), du plus récent au plus ancien
+    val recentFoods = remember(state.days, foods) {
+        state.days.sortedByDescending { it.epochDay }
+            .flatMap { d -> d.entries.sortedByDescending { it.id } }
+            .map { it.foodId }
+            .distinct()
+            .mapNotNull { foods[it] }
+            .filter { !it.quick && it.category != FoodCategory.OUTING }
+            .take(8)
+    }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            ScreenHeader("Nutrition", eyebrow = "Repas, code-barres, photo, eau et courses")
+            ScreenHeader("Nutrition")
         }
         item {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -187,14 +205,13 @@ fun MealsScreen(vm: AppViewModel) {
                             fontFamily = Display,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).clickable { day = today },
                         )
                         IconButton(onClick = { day += 1 }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Jour suivant") }
                     }
                 }
-                item { CaptureCard(vm, day, if (day == today) slotAt(LocalTime.now()) else MealSlot.LUNCH, foods) }
                 item { DashboardCard(goal, eaten, bySlot) }
-                if (day == today) item { HydrationCard() }
+                item { CaptureCard(vm, day, if (day == today) slotAt(LocalTime.now()) else MealSlot.LUNCH, foods) }
                 item {
                     BalanceCard(
                         day = day,
@@ -206,20 +223,8 @@ fun MealsScreen(vm: AppViewModel) {
                         loadOf = loadOf,
                     )
                 }
-                item { TargetsCard(targets) { MealPlanStore.setTargets(it) } }
-                item {
-                    Column {
-                        Eyebrow("Journées types", modifier = Modifier.padding(top = 4.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                            items(MealPlan.templates) { tpl ->
-                                NightCard(Modifier.width(200.dp), onClick = { pendingTemplate = tpl }) {
-                                    Text(tpl.name, fontWeight = FontWeight.SemiBold)
-                                    Text(tpl.detail, style = MaterialTheme.typography.labelSmall, color = Night.Muted)
-                                }
-                            }
-                        }
-                    }
-                }
+                // Journée vide : les journées types sont proposées avant les repas, sinon reléguées en bas
+                if (entries.isEmpty()) item { TemplatesRow("Journée vide : partir d'une journée type") { pendingTemplate = it } }
                 MealSlot.entries.forEachIndexed { i, slot ->
                     item(key = "slot-$slot") {
                         MealCard(
@@ -235,11 +240,16 @@ fun MealsScreen(vm: AppViewModel) {
                         )
                     }
                 }
+                if (day == today) item { HydrationCard() }
                 if (entries.isNotEmpty()) {
+                    item { TemplatesRow("Remplacer par une journée type") { pendingTemplate = it } }
                     item {
                         TextButton(onClick = { MealPlanStore.clear(day) }) { Text("Vider la journée", color = Night.Bad) }
                     }
                 }
+            }
+            MealView.GOALS -> {
+                item { TargetsCard(targets) { MealPlanStore.setTargets(it) } }
             }
             MealView.WEEK, MealView.SHOPPING -> {
                 item { WeekNavigator(week, today, onMove = { day += it * 7 }) }
@@ -308,6 +318,7 @@ fun MealsScreen(vm: AppViewModel) {
         FoodPicker(
             slot = slot,
             customFoods = state.customFoods,
+            recent = recentFoods,
             onPick = { MealPlanStore.add(day, it, slot); addTo = null },
             onCreate = { MealPlanStore.addNewFood(day, it, slot); addTo = null },
             onQuick = { text -> quickFor = slot to text; addTo = null },
@@ -404,7 +415,7 @@ fun MealsScreen(vm: AppViewModel) {
     }
 }
 
-private enum class MealView(val label: String) { DAY("Jour"), WEEK("Semaine"), SHOPPING("Courses") }
+private enum class MealView(val label: String) { DAY("Jour"), WEEK("Semaine"), SHOPPING("Courses"), GOALS("Objectifs") }
 
 private val shortFmt = DateTimeFormatter.ofPattern("EEE d MMM", Locale.FRANCE)
 
@@ -704,6 +715,21 @@ fun TodayMealsCard(vm: AppViewModel, onOpen: () -> Unit) {
     }
 }
 
+@Composable
+private fun TemplatesRow(title: String, onPick: (MealPlan.Template) -> Unit) {
+    Column {
+        Eyebrow(title, modifier = Modifier.padding(top = 4.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+            items(MealPlan.templates) { tpl ->
+                NightCard(Modifier.width(200.dp), onClick = { onPick(tpl) }) {
+                    Text(tpl.name, fontWeight = FontWeight.SemiBold)
+                    Text(tpl.detail, style = MaterialTheme.typography.labelSmall, color = Night.Muted)
+                }
+            }
+        }
+    }
+}
+
 /** Repas correspondant à l'heure : petit-déjeuner avant 10 h 30, déjeuner jusqu'à 15 h, collation jusqu'à 18 h 30, puis dîner. */
 internal fun slotAt(t: LocalTime): MealSlot = when {
     t < LocalTime.of(10, 30) -> MealSlot.BREAKFAST
@@ -722,6 +748,7 @@ private fun DashboardCard(
 ) {
     var showRemaining by rememberSaveable { mutableStateOf(true) }
     var byMeal by rememberSaveable { mutableStateOf(false) }
+    var details by rememberSaveable { mutableStateOf(false) }
     NightCard {
         header?.invoke()
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -732,7 +759,12 @@ private fun DashboardCard(
                 MacroBar("Lipides", eaten.fat, goal.fat, FatColor)
             }
         }
-        HorizontalDivider(color = Night.Line)
+        // Répartition (anneau) repliée par défaut : l'essentiel tient dans la jauge et les barres
+        TextButton(onClick = { details = !details }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (details) "Masquer la répartition" else "Répartition par macro ou par repas", style = MaterialTheme.typography.labelMedium)
+            Icon(if (details) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(18.dp))
+        }
+        if (details) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             listOf(false, true).forEachIndexed { i, meal ->
                 SegmentedButton(
@@ -753,6 +785,7 @@ private fun DashboardCard(
             )
         }
         DonutChart(slices)
+        }
     }
 }
 
@@ -1038,10 +1071,11 @@ private fun MealCard(
     NightCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp)) { Canvas(Modifier.fillMaxSize()) { drawCircle(color) } }
-            Column(Modifier.padding(start = 8.dp).weight(1f)) {
+            Column(Modifier.padding(start = 8.dp).weight(1f).clickable(onClick = onAdd)) {
                 Text(slot.label, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "${total.kcal.roundToInt()} kcal · P ${total.protein.roundToInt()} · G ${total.carbs.roundToInt()} · L ${total.fat.roundToInt()}",
+                    if (entries.isEmpty()) "Rien pour l'instant · toucher pour ajouter"
+                    else "${total.kcal.roundToInt()} kcal · P ${total.protein.roundToInt()} · G ${total.carbs.roundToInt()} · L ${total.fat.roundToInt()}",
                     style = MaterialTheme.typography.labelSmall,
                     color = Night.Muted,
                 )
@@ -1056,46 +1090,78 @@ private fun MealCard(
     }
 }
 
+/** Quantité lisible : « 150 g », « 2 œufs », « 1 portion », « Copieux ». */
+private fun quantityLabel(e: FoodEntry, f: Food): String = when {
+    f.category == FoodCategory.OUTING -> MealPlan.outingSizes.minByOrNull { kotlin.math.abs(it.second - e.quantity) }?.first ?: ""
+    MealPlan.isPortionFood(f) -> "${BodyStats.fmt(e.quantity)} portion" + if (e.quantity > 1) "s" else ""
+    e.inUnits -> "${BodyStats.fmt(e.quantity)} ${f.unitName ?: "unité"}"
+    else -> "${e.quantity.roundToInt()} g"
+}
+
+/** Aliment d'un repas sur une ligne (nom, quantité, kcal) ; un toucher ouvre le réglage de la quantité et la suppression. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EntryRow(e: FoodEntry, f: Food, onChange: (FoodEntry) -> Unit, onRemove: (Long) -> Unit) {
     val n = MealPlan.nutrients(e, f)
     val step = if (e.inUnits) 0.5 else if (f.category == FoodCategory.FAT) 5.0 else 10.0
+    var editing by rememberSaveable(e.id) { mutableStateOf(false) }
     Column {
         HorizontalDivider(color = Night.Line)
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clickable { editing = !editing }.padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f)) {
-                Text(f.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                Text(f.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "${n.kcal.roundToInt()} kcal · P ${BodyStats.fmt(n.protein)} · G ${BodyStats.fmt(n.carbs)} · L ${BodyStats.fmt(n.fat)}",
+                    "${quantityLabel(e, f)} · P ${BodyStats.fmt(n.protein)} · G ${BodyStats.fmt(n.carbs)} · L ${BodyStats.fmt(n.fat)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = Night.Muted,
+                    maxLines = 1,
                 )
             }
-            IconButton(onClick = { onRemove(e.id) }) { Icon(Icons.Filled.Delete, "Retirer", tint = Night.Muted) }
+            Text(
+                "${n.kcal.roundToInt()} kcal",
+                style = MaterialTheme.typography.bodyMedium.merge(NumberStyle),
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 8.dp),
+            )
+            Icon(
+                if (editing) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                if (editing) "Fermer" else "Modifier la quantité",
+                tint = Night.Muted,
+                modifier = Modifier.size(20.dp),
+            )
         }
-        if (f.category == FoodCategory.OUTING) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MealPlan.outingSizes.forEach { (label, size) ->
-                    FilterChip(
-                        selected = kotlin.math.abs(e.quantity - size) < 0.01,
-                        onClick = { onChange(e.copy(quantity = size, inUnits = true)) },
-                        label = { Text(label) },
-                    )
+        if (editing) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 4.dp)) {
+                if (f.category == FoodCategory.OUTING) {
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MealPlan.outingSizes.forEach { (label, size) ->
+                            FilterChip(
+                                selected = kotlin.math.abs(e.quantity - size) < 0.01,
+                                onClick = { onChange(e.copy(quantity = size, inUnits = true)) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                } else {
+                    IconButton(onClick = { if (e.quantity - step > 0) onChange(e.copy(quantity = e.quantity - step)) }) { Icon(Icons.Filled.Remove, "Moins") }
+                    QuantityField(e, Modifier.width(76.dp), onChange)
+                    IconButton(onClick = { onChange(e.copy(quantity = e.quantity + step)) }) { Icon(Icons.Filled.Add, "Plus") }
+                    Box(Modifier.weight(1f)) {
+                        if (MealPlan.isPortionFood(f)) {
+                            Text(" portion" + if (e.quantity > 1) "s" else "", color = Night.Muted)
+                        } else if (f.unitGrams > 0) {
+                            TextButton(onClick = { onChange(MealPlan.toggleUnits(e, f)) }) {
+                                Text(if (e.inUnits) "${f.unitName} (${f.unitGrams.roundToInt()} g)" else "grammes", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else {
+                            Text(" g", color = Night.Muted)
+                        }
+                    }
                 }
-            }
-        } else Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { if (e.quantity - step > 0) onChange(e.copy(quantity = e.quantity - step)) }) { Icon(Icons.Filled.Remove, "Moins") }
-            QuantityField(e, Modifier.width(80.dp), onChange)
-            IconButton(onClick = { onChange(e.copy(quantity = e.quantity + step)) }) { Icon(Icons.Filled.Add, "Plus") }
-            if (MealPlan.isPortionFood(f)) {
-                Text("  portion" + if (e.quantity > 1) "s" else "", color = Night.Muted)
-            } else if (f.unitGrams > 0) {
-                TextButton(onClick = { onChange(MealPlan.toggleUnits(e, f)) }) {
-                    Text(if (e.inUnits) "${f.unitName} (${f.unitGrams.roundToInt()} g)" else "grammes", maxLines = 1)
-                }
-            } else {
-                Text("  g", color = Night.Muted)
+                IconButton(onClick = { onRemove(e.id) }) { Icon(Icons.Filled.Delete, "Retirer", tint = Night.Bad) }
             }
         }
     }
@@ -1120,11 +1186,16 @@ private fun QuantityField(e: FoodEntry, modifier: Modifier, onChange: (FoodEntry
 
 // --- Choix d'un aliment ---
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Choix d'un aliment dans un panneau qui monte du bas : recherche, raccourcis (code-barres, saisie rapide, nouvel
+ * aliment), aliments récents puis catalogue complet filtrable par rayon.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun FoodPicker(
     slot: MealSlot,
     customFoods: List<Food>,
+    recent: List<Food>,
     onPick: (Food) -> Unit,
     onCreate: (Food) -> Unit,
     onQuick: (String) -> Unit,
@@ -1141,72 +1212,103 @@ private fun FoodPicker(
     val shown = all.filter { f ->
         (category == null || f.category == category) && (query.isBlank() || matches(f.name, query))
     }
+    val showRecent = query.isBlank() && category == null && recent.isNotEmpty()
     if (creating) {
         CustomFoodDialog(onSave = { onCreate(it); creating = false }, onDismiss = { creating = false })
-        return
-    }
-    AlertDialog(
+    } else ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Ajouter · ${slot.label}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text("Rechercher") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Night.Surface,
+    ) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Ajouter au ${slot.label.lowercase(Locale.FRANCE)}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "Fermer") }
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Rechercher un aliment") },
+                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "Effacer") }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AssistChip(
+                    onClick = onScan,
+                    label = { Text("Code-barres") },
+                    leadingIcon = { Icon(Icons.Filled.QrCodeScanner, null, Modifier.size(18.dp), tint = Night.Accent) },
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item { FilterChip(selected = category == null, onClick = { category = null }, label = { Text("Tout") }) }
-                    items(FoodCategory.entries) { c ->
-                        FilterChip(selected = category == c, onClick = { category = if (category == c) null else c }, label = { Text(c.label) })
-                    }
-                }
-                TextButton(onClick = { onQuick(query.trim()) }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Filled.Bolt, null)
-                    Text(
-                        if (query.isBlank()) "  Saisie rapide : nom + calories (calcul auto)" else "  Ajouter « ${query.trim()} » avec ses calories",
-                        maxLines = 1,
-                    )
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onScan, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Filled.QrCodeScanner, null)
-                        Text("  Scanner un code-barres", maxLines = 1)
-                    }
-                    IconButton(onClick = onTypeCode) { Icon(Icons.Filled.Keyboard, "Taper un code-barres", tint = Night.Muted) }
-                }
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
-                    items(shown, key = { it.id }) { f ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { onPick(f) }.padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(f.name + if (f.custom) " ★" else "", style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    "${f.kcal.roundToInt()} kcal · P ${BodyStats.fmt(f.protein)} · G ${BodyStats.fmt(f.carbs)} · L ${BodyStats.fmt(f.fat)}" +
-                                        if (MealPlan.isPortionFood(f)) " par portion"
-                                        else " /100 g" + (f.unitName?.let { " · 1 $it = ${f.unitGrams.roundToInt()} g" } ?: ""),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Night.Muted,
-                                )
-                            }
-                            if (f.custom) {
-                                IconButton(onClick = { onDeleteCustom(f.id) }) { Icon(Icons.Filled.Close, "Supprimer l'aliment", tint = Night.Muted) }
-                            }
-                        }
-                    }
-                    if (shown.isEmpty()) {
-                        item { Text("Aucun aliment trouvé.", style = MaterialTheme.typography.bodySmall, color = Night.Muted) }
-                    }
+                AssistChip(
+                    onClick = { onQuick(query.trim()) },
+                    label = { Text(if (query.isBlank()) "Saisie rapide" else "« ${query.trim()} » + kcal", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { Icon(Icons.Filled.Bolt, null, Modifier.size(18.dp), tint = Night.Accent) },
+                )
+                AssistChip(
+                    onClick = { creating = true },
+                    label = { Text("Nouvel aliment") },
+                    leadingIcon = { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)) },
+                )
+                AssistChip(
+                    onClick = onTypeCode,
+                    label = { Text("Taper un code") },
+                    leadingIcon = { Icon(Icons.Filled.Keyboard, null, Modifier.size(18.dp)) },
+                )
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item { FilterChip(selected = category == null, onClick = { category = null }, label = { Text("Tout") }) }
+                items(FoodCategory.entries) { c ->
+                    FilterChip(selected = category == c, onClick = { category = if (category == c) null else c }, label = { Text(c.label) })
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = { creating = true }) { Text("Créer un aliment") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Fermer") } },
-    )
+            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                if (showRecent) {
+                    item { Eyebrow("Récents", modifier = Modifier.padding(vertical = 4.dp)) }
+                    items(recent, key = { "recent-" + it.id }) { f -> FoodRow(f, onPick = onPick, onDelete = null) }
+                    item { Eyebrow("Tous les aliments", modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)) }
+                }
+                items(shown, key = { it.id }) { f ->
+                    FoodRow(f, onPick = onPick, onDelete = if (f.custom) ({ onDeleteCustom(f.id) }) else null)
+                }
+                if (shown.isEmpty()) {
+                    item {
+                        Column(Modifier.padding(vertical = 8.dp)) {
+                            Text("Aucun aliment trouvé.", style = MaterialTheme.typography.bodySmall, color = Night.Muted)
+                            TextButton(onClick = { onQuick(query.trim()) }) { Text("Ajouter « ${query.trim()} » avec ses calories") }
+                        }
+                    }
+                }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FoodRow(f: Food, onPick: (Food) -> Unit, onDelete: (() -> Unit)?) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onPick(f) }.padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(f.name + if (f.custom) " ★" else "", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "${f.kcal.roundToInt()} kcal · P ${BodyStats.fmt(f.protein)} · G ${BodyStats.fmt(f.carbs)} · L ${BodyStats.fmt(f.fat)}" +
+                    if (MealPlan.isPortionFood(f)) " par portion"
+                    else " /100 g" + (f.unitName?.let { " · 1 $it = ${f.unitGrams.roundToInt()} g" } ?: ""),
+                style = MaterialTheme.typography.labelSmall,
+                color = Night.Muted,
+            )
+        }
+        if (onDelete != null) {
+            IconButton(onClick = onDelete) { Icon(Icons.Filled.Close, "Supprimer l'aliment", tint = Night.Muted) }
+        } else {
+            Icon(Icons.Filled.Add, "Ajouter", tint = Night.Accent, modifier = Modifier.padding(horizontal = 12.dp).size(20.dp))
+        }
+    }
 }
 
 /** Recherche sans tenir compte de la casse ni des accents (« oeuf » trouve « Œuf », « epinard » trouve « Épinards »). */

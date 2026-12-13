@@ -96,15 +96,16 @@ fun SessionScreen(vm: AppViewModel, onGoToDevice: () -> Unit) {
         ) {
             MusicWidget(vm)
             if (state != ConnState.CONNECTED) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                    modifier = Modifier.fillMaxWidth().clickable { onGoToDevice() },
-                ) {
-                    Text(
-                        "Vélo non connecté — appuie ici pour te connecter. Tu peux quand même lancer une séance.",
-                        Modifier.padding(12.dp),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                    )
+                NightCard(onClick = onGoToDevice) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Vélo non connecté · tu peux quand même lancer une séance.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Night.Muted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("Connecter", color = Night.AccentText, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
 
@@ -132,22 +133,39 @@ fun SessionScreen(vm: AppViewModel, onGoToDevice: () -> Unit) {
                 RunningButtons(vm, session)
                 SecondaryMetrics(metrics, session)
             } else {
-                LiveMetrics(metrics, session, vm)
-                SectionTitle("Démarrer")
-                Button(onClick = { vm.startSession(null) }, modifier = Modifier.fillMaxWidth()) {
+                // Démarrage en premier : les chiffres en direct (vides tant que rien ne tourne) viennent après
+                Button(onClick = { vm.startSession(null) }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
                     Icon(Icons.Filled.PlayArrow, null)
-                    Text("  Séance libre")
+                    Text("  Séance libre", fontWeight = FontWeight.SemiBold)
                 }
-                workouts.filter { it.sport == com.mathieu.madtrainer.data.Sport.ELLIPTICAL }.forEach { w ->
-                    Card(Modifier.fillMaxWidth().clickable { vm.startSession(w) }) {
-                        Column(Modifier.padding(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(w.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                Text(formatDuration(w.totalSec), style = MaterialTheme.typography.labelLarge)
+                val guided = workouts.filter { it.sport == com.mathieu.madtrainer.data.Sport.ELLIPTICAL }
+                Eyebrow("Séances guidées", modifier = Modifier.padding(top = 4.dp))
+                if (guided.isEmpty()) {
+                    Text(
+                        "Aucune séance d'elliptique : crée-en une dans Plan › Programmes ou génère ton plan dans Plan › Coach.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Night.Muted,
+                    )
+                }
+                guided.forEach { w ->
+                    NightCard(onClick = { vm.startSession(w) }) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(w.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    Text(formatDuration(w.totalSec), style = MaterialTheme.typography.labelLarge.merge(NumberStyle))
+                                }
+                                WorkoutProfile(w, Modifier.fillMaxWidth().height(36.dp).padding(top = 6.dp))
                             }
-                            WorkoutProfile(w, Modifier.fillMaxWidth().height(36.dp).padding(top = 6.dp))
+                            Spacer(Modifier.width(12.dp))
+                            PlayButton(onClick = { vm.startSession(w) }, size = 40)
                         }
                     }
+                }
+                // Aperçu des capteurs seulement quand le vélo est là (vérifier qu'il répond avant de démarrer)
+                if (state == ConnState.CONNECTED) {
+                    Eyebrow("Vélo en direct", modifier = Modifier.padding(top = 4.dp))
+                    LiveMetrics(metrics, session, vm)
                 }
             }
         }

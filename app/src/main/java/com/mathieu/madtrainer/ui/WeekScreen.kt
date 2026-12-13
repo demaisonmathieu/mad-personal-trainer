@@ -138,6 +138,10 @@ fun WeekScreen(
     var editingStrength by remember { mutableStateOf<Pair<Int, StrengthSession>?>(null) }
     var editingCustom by remember { mutableStateOf<Pair<Int, StrengthSession>?>(null) }
     var confirmShift by remember { mutableStateOf<Int?>(null) }
+    var strengthToStart by remember { mutableStateOf<StrengthSession?>(null) }
+    strengthToStart?.let { s ->
+        StrengthStartDialog(s, sp.painLevel, onStart = { vm.startStrength(s, it) }, onDismiss = { strengthToStart = null })
+    }
 
     // Éditeurs plein écran
     editingWorkout?.let { w ->
@@ -368,8 +372,7 @@ fun WeekScreen(
                                         vm.launchWorkout(w)
                                         onOpenSession()
                                     } else {
-                                        item.strength?.let { s -> vm.startStrength(s, sp.painLevel) }
-                                        onOpenStrength()
+                                        item.strength?.let { s -> strengthToStart = s }
                                     }
                                 },
                                 onSwapSport = { w ->

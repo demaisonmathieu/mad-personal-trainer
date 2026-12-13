@@ -115,6 +115,15 @@ fun WorkoutsScreen(vm: AppViewModel, onStart: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item { ScreenHeader("Mes programmes", eyebrow = "${sport.label} · ${workouts.size} séance(s)") }
+            if (workouts.isEmpty()) {
+                item {
+                    Text(
+                        "Aucune séance de ${sport.label.lowercase()} : touche « Nouveau » pour en créer une, ou génère ton plan dans Plan › Coach.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Night.Muted,
+                    )
+                }
+            }
             items(workouts, key = { it.id }) { w ->
                 NightCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {

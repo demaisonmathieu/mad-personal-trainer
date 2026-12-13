@@ -155,12 +155,14 @@ fun RunScreen(vm: AppViewModel, onGoToSensors: () -> Unit) {
                 run.finished -> {
                     sessions.firstOrNull { it.sport == Sport.RUNNING }?.takeIf { System.currentTimeMillis() - it.startedAt < 6 * 3600_000 }
                         ?.let {
-                            RouteMapCard(it.samples)
+                            // Le bilan d'abord, la carte et le détail ensuite ; « Nouvelle course » reste accessible en haut
                             RunSummary(it)
-                            ElevationCard(it)
-                            KmSplitsCard(it, maxHr)
-                            VmaCard(it, vm)
+                            OutlinedButton(onClick = { RunTracker.reset() }, modifier = Modifier.fillMaxWidth()) { Text("Nouvelle course") }
                             SessionReportCard(it, vm)
+                            RouteMapCard(it.samples)
+                            KmSplitsCard(it, maxHr)
+                            ElevationCard(it)
+                            VmaCard(it, vm)
                         }
                     Button(onClick = { RunTracker.reset() }, modifier = Modifier.fillMaxWidth()) { Text("Nouvelle course") }
                 }
@@ -181,7 +183,7 @@ fun RunScreen(vm: AppViewModel, onGoToSensors: () -> Unit) {
                         modifier = Modifier.fillMaxWidth().height(56.dp),
                     ) {
                         Icon(Icons.Filled.PlayArrow, null)
-                        Text(if (pending == null) "  Démarrer une course libre" else "  Démarrer « ${pending?.name} »")
+                        Text(if (pending == null) "  Démarrer une course libre" else "  Démarrer la séance", fontWeight = FontWeight.SemiBold)
                     }
 
                     if (pending == null && runWorkouts.isNotEmpty()) {

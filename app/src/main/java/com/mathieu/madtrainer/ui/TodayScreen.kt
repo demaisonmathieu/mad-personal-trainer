@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -115,6 +116,7 @@ fun TodayScreen(
     val monday = WeekPlanner.mondayOf(now)
     val todayIdx = (0..6).last { dayStart(monday, it) <= now }
     var selectedDay by rememberSaveable { mutableIntStateOf(todayIdx) }
+    var strengthToStart by remember { mutableStateOf<StrengthSession?>(null) }
 
     // Séances prévues cette semaine (plan course + elliptique, et renfo)
     val ref = plan?.createdAt ?: strengthPlan?.createdAt
@@ -141,7 +143,7 @@ fun TodayScreen(
     val doneDays = (0..6).filter { sessionsOn(it).isNotEmpty() || strengthDoneOn(it) }.toSet()
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Column {
@@ -198,14 +200,16 @@ fun TodayScreen(
                 vm.launchWorkout(w)
                 onStartSession()
             },
-            onStartStrength = { s ->
-                vm.startStrength(s, sp.painLevel)
-                onOpenStrength()
-            },
+            // Douleur demandée avant chaque séance de renfo (suivi avant / après), comme depuis Programmes
+            onStartStrength = { s -> strengthToStart = s },
             onFreeSession = onStartSession,
             onOpenPlan = onOpenPlan,
             onOpenDetail = onOpenSessionDetail,
         )
+
+        strengthToStart?.let { s ->
+            StrengthStartDialog(s, sp.painLevel, onStart = { vm.startStrength(s, it) }, onDismiss = { strengthToStart = null })
+        }
 
         // Forme · eau · poids
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

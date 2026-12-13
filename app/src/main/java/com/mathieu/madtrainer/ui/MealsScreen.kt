@@ -1,16 +1,12 @@
 package com.mathieu.madtrainer.ui
 
 import android.content.Intent
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.OutlinedButton
-import androidx.core.content.FileProvider
-import java.io.File
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -136,6 +132,12 @@ fun MealsScreen(vm: AppViewModel) {
     var confirmClearWeek by remember { mutableStateOf(false) }
     var outingFor by remember { mutableStateOf<MealSlot?>(null) }
     var quickFor by remember { mutableStateOf<Pair<MealSlot, String>?>(null) }
+    // Code-barres lu depuis le choix d'un aliment : repas visé et code (saisie à la main si le scanner échoue)
+    var scanSlot by remember { mutableStateOf(MealSlot.LUNCH) }
+    var scanned by remember { mutableStateOf<String?>(null) }
+    var typeCode by remember { mutableStateOf(false) }
+    var scanError by remember { mutableStateOf<String?>(null) }
+    val scan = rememberBarcodeScanner(onCode = { scanned = it }, onError = { scanError = it })
 
     val lastWeight = BodyStats.latest(body.measures)?.weightKg
     val targets = MealPlanStore.targetsFor(state, profile, lastWeight)
@@ -156,7 +158,7 @@ fun MealsScreen(vm: AppViewModel) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            ScreenHeader("Repas", eyebrow = "Objectifs, menus de la semaine et courses")
+            ScreenHeader("Nutrition", eyebrow = "Repas, code-barres, photo, eau et courses")
         }
         item {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -190,7 +192,9 @@ fun MealsScreen(vm: AppViewModel) {
                         IconButton(onClick = { day += 1 }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Jour suivant") }
                     }
                 }
+                item { CaptureCard(vm, day, if (day == today) slotAt(LocalTime.now()) else MealSlot.LUNCH, foods) }
                 item { DashboardCard(goal, eaten, bySlot) }
+                if (day == today) item { HydrationCard() }
                 item {
                     BalanceCard(
                         day = day,
@@ -307,8 +311,28 @@ fun MealsScreen(vm: AppViewModel) {
             onPick = { MealPlanStore.add(day, it, slot); addTo = null },
             onCreate = { MealPlanStore.addNewFood(day, it, slot); addTo = null },
             onQuick = { text -> quickFor = slot to text; addTo = null },
+            onScan = { scanSlot = slot; addTo = null; scan() },
+            onTypeCode = { scanSlot = slot; addTo = null; typeCode = true },
             onDeleteCustom = { MealPlanStore.removeCustomFood(it) },
             onDismiss = { addTo = null },
+        )
+    }
+    if (scanned != null || typeCode) {
+        BarcodeDialog(
+            day = day,
+            initialSlot = scanSlot,
+            initialCode = scanned,
+            onRescan = { scanned = null; typeCode = false; scan() },
+            onDone = { scanned = null; typeCode = false },
+        )
+    }
+    scanError?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { scanError = null },
+            title = { Text("Code-barres") },
+            text = { Text(msg) },
+            confirmButton = { TextButton(onClick = { scanError = null; typeCode = true }) { Text("Taper le code") } },
+            dismissButton = { TextButton(onClick = { scanError = null }) { Text("Fermer") } },
         )
     }
     quickFor?.let { (slot, text) ->
@@ -625,7 +649,7 @@ private fun ShoppingList(week: Long, today: Long, state: com.mathieu.madtrainer.
 
 // --- Tableau de bord ---
 
-/** Tableau de bord des repas du jour, pour l'accueil ; l'en-tête ouvre Plan › Repas. */
+/** Tableau de bord des repas du jour, pour l'accueil ; l'en-tête ouvre l'onglet Nutrition. */
 @Composable
 fun TodayMealsCard(vm: AppViewModel, onOpen: () -> Unit) {
     val state by MealPlanStore.state.collectAsStateWithLifecycle()
@@ -638,6 +662,9 @@ fun TodayMealsCard(vm: AppViewModel, onOpen: () -> Unit) {
     val goal = MealBalance.goalFor(targets, MealBalance.shiftOn(state.smoothings, today))
     var quick by remember { mutableStateOf(false) }
     var dictateNow by remember { mutableStateOf(false) }
+    var scanned by remember { mutableStateOf<String?>(null) }
+    var typeCode by remember { mutableStateOf(false) }
+    val scan = rememberBarcodeScanner(onCode = { scanned = it }, onError = { typeCode = true })
     DashboardCard(goal, MealPlan.total(entries, foods), MealPlan.bySlot(entries, foods)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).clickable(onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
@@ -649,6 +676,7 @@ fun TodayMealsCard(vm: AppViewModel, onOpen: () -> Unit) {
                 }
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Ouvrir les repas", tint = Night.Muted)
             }
+            IconButton(onClick = scan) { Icon(Icons.Filled.QrCodeScanner, "Scanner un code-barres", tint = Night.Accent) }
             IconButton(onClick = { quick = true; dictateNow = true }) { Icon(Icons.Filled.Mic, "Dicter ce que j'ai mangé", tint = Night.Accent) }
             IconButton(onClick = { quick = true; dictateNow = false }) { Icon(Icons.Filled.Add, "Ajouter ce que j'ai mangé", tint = Night.Accent) }
         }
@@ -665,10 +693,19 @@ fun TodayMealsCard(vm: AppViewModel, onOpen: () -> Unit) {
             startDictation = dictateNow,
         )
     }
+    if (scanned != null || typeCode) {
+        BarcodeDialog(
+            day = today,
+            initialSlot = slotAt(LocalTime.now()),
+            initialCode = scanned,
+            onRescan = { scanned = null; typeCode = false; scan() },
+            onDone = { scanned = null; typeCode = false },
+        )
+    }
 }
 
 /** Repas correspondant à l'heure : petit-déjeuner avant 10 h 30, déjeuner jusqu'à 15 h, collation jusqu'à 18 h 30, puis dîner. */
-private fun slotAt(t: LocalTime): MealSlot = when {
+internal fun slotAt(t: LocalTime): MealSlot = when {
     t < LocalTime.of(10, 30) -> MealSlot.BREAKFAST
     t < LocalTime.of(15, 0) -> MealSlot.LUNCH
     t < LocalTime.of(18, 30) -> MealSlot.SNACK
@@ -1091,6 +1128,8 @@ private fun FoodPicker(
     onPick: (Food) -> Unit,
     onCreate: (Food) -> Unit,
     onQuick: (String) -> Unit,
+    onScan: () -> Unit,
+    onTypeCode: () -> Unit,
     onDeleteCustom: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1131,7 +1170,14 @@ private fun FoodPicker(
                         maxLines = 1,
                     )
                 }
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onScan, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Filled.QrCodeScanner, null)
+                        Text("  Scanner un code-barres", maxLines = 1)
+                    }
+                    IconButton(onClick = onTypeCode) { Icon(Icons.Filled.Keyboard, "Taper un code-barres", tint = Night.Muted) }
+                }
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
                     items(shown, key = { it.id }) { f ->
                         Row(
                             Modifier.fillMaxWidth().clickable { onPick(f) }.padding(vertical = 8.dp),
@@ -1251,7 +1297,7 @@ private fun CustomFoodDialog(onSave: (Food) -> Unit, onDismiss: () -> Unit) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun QuickFoodDialog(
+internal fun QuickFoodDialog(
     vm: AppViewModel,
     initialSlot: MealSlot,
     initialText: String,
@@ -1264,26 +1310,12 @@ private fun QuickFoodDialog(
     val settings by vm.settingsStore.settings.collectAsStateWithLifecycle()
     val hasAi = settings.anthropicKey.isNotBlank()
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
     // Repas en photo (appareil photo ou galerie, analyse par l'IA) ou dicté (IA, ou catalogue sans clé) : MealCaptureDialog
     var capture by remember { mutableStateOf<MealCapture?>(null) }
-    var pendingShot by remember { mutableStateOf<Uri?>(null) }
     var noDictation by remember { mutableStateOf(false) }
-    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (ok) pendingShot?.let { capture = MealCapture.Photo(it) }
-    }
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) capture = MealCapture.Photo(uri)
-    }
+    val photo = rememberMealPhoto { capture = MealCapture.Photo(it) }
     val dictate = rememberDictation(onText = { capture = MealCapture.Voice(it) }, onUnavailable = { noDictation = true })
     LaunchedEffect(Unit) { if (startDictation) dictate() }
-    fun shoot() {
-        val dir = File(context.cacheDir, "photos").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(dir, "meal_${System.currentTimeMillis()}.jpg"))
-        pendingShot = uri
-        takePicture.launch(uri)
-    }
     var name by remember { mutableStateOf(initialText) }
     var kcal by remember { mutableStateOf("") }
     var protein by remember { mutableStateOf("") }
@@ -1341,7 +1373,7 @@ private fun QuickFoodDialog(
                 if (hasAi) {
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            OutlinedButton(onClick = { shoot() }, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = photo.camera, modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Filled.PhotoCamera, null, Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -1349,7 +1381,7 @@ private fun QuickFoodDialog(
                                 }
                             }
                             OutlinedButton(
-                                onClick = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                onClick = photo.gallery,
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {

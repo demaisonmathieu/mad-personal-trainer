@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -108,15 +109,16 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Les 4 onglets : accueil, entraînement en cours, préparation, suivi personnel. */
+/** Les 5 onglets : accueil, entraînement en cours, préparation, nutrition, suivi personnel. */
 private enum class Tab(val label: String, val icon: ImageVector) {
     TODAY("Aujourd'hui", Icons.Filled.Home),
     TRAIN("Entraîner", Icons.Filled.PlayCircle),
     PLAN("Plan", Icons.Filled.CalendarMonth),
+    NUTRITION("Nutrition", Icons.Filled.Restaurant),
     ME("Moi", Icons.Filled.Person),
 }
 
-private enum class PlanSection(val label: String) { WEEK("Semaine"), WORKOUTS("Programmes"), COACH("Coach"), MEALS("Repas") }
+private enum class PlanSection(val label: String) { WEEK("Semaine"), WORKOUTS("Programmes"), COACH("Coach") }
 
 private enum class MeSection(val label: String) { HISTORY("Historique"), BODY("Corps"), SCREEN("Écran"), APP("Appli") }
 
@@ -159,7 +161,7 @@ private fun AppRoot(vm: AppViewModel = viewModel()) {
             Column(Modifier.statusBarsPadding()) {
                 UpdateBanner(vm)
                 // Choix du sport et coach vocal : utiles pour s'entraîner et préparer, pas sur l'accueil
-                if (tab != Tab.TODAY) Row(
+                if (tab != Tab.TODAY && tab != Tab.NUTRITION) Row(
                     Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -231,7 +233,7 @@ private fun AppRoot(vm: AppViewModel = viewModel()) {
                         selected = tab == t,
                         onClick = { tab = t },
                         icon = { Icon(t.icon, contentDescription = t.label) },
-                        label = { Text(t.label, maxLines = 1) },
+                        label = { Text(t.label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Night.Accent,
                             selectedTextColor = Night.AccentText,
@@ -256,7 +258,7 @@ private fun AppRoot(vm: AppViewModel = viewModel()) {
                         meSection = MeSection.HISTORY
                         tab = Tab.ME
                     },
-                    onOpenMeals = { openPlan(PlanSection.MEALS) },
+                    onOpenMeals = { tab = Tab.NUTRITION },
                 )
 
                 Tab.TRAIN -> if (showDevices) {
@@ -314,10 +316,11 @@ private fun AppRoot(vm: AppViewModel = viewModel()) {
                             )
                             PlanSection.WORKOUTS -> WorkoutsScreen(vm, onStart = { openSession() })
                             PlanSection.COACH -> CoachScreen(vm, onStartWorkout = { openSession() })
-                            PlanSection.MEALS -> com.mathieu.madtrainer.ui.MealsScreen(vm)
                         }
                     }
                 }
+
+                Tab.NUTRITION -> com.mathieu.madtrainer.ui.MealsScreen(vm)
 
                 Tab.ME -> Column {
                     SectionTabs(MeSection.entries, meSection, { it.label }) { meSection = it }

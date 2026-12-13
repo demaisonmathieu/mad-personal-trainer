@@ -93,6 +93,15 @@ object MealPlanStore {
         )
     }
 
+    /** Produit scanné (code-barres) : gardé dans les aliments perso et ajouté en grammes au repas [slot] du jour [day]. */
+    fun addScanned(day: Long, food: Food, slot: MealSlot, grams: Double) = update { s ->
+        val entry = FoodEntry(nextId(s), food.id, slot, grams.roundToInt().toDouble().coerceAtLeast(1.0))
+        s.copy(
+            customFoods = s.customFoods.filter { it.id != food.id } + food,
+            days = s.days.filter { it.epochDay != day } + MealDay(day, entries(s, day) + entry),
+        )
+    }
+
     /**
      * Aliments reconnus sur une photo : ceux du catalogue sont ajoutés en grammes, les autres comme saisie rapide
      * (valeurs de la portion, nom suivi du poids).

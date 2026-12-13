@@ -72,6 +72,8 @@ dependencies {
     implementation("org.osmdroid:osmdroid-android:6.1.20")
     // Rappels d'hydratation en arrière-plan
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+    // Scan des codes-barres (scanner Google Play services : pas de permission caméra ni de modèle embarqué)
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
     testImplementation("junit:junit:4.13.2")
 }

@@ -86,9 +86,6 @@ fun BodyScreen(vm: AppViewModel) {
     val profile by vm.repo.profile.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var period by rememberSaveable { mutableIntStateOf(90) }
-    val globalPlan by vm.repo.globalPlan.collectAsStateWithLifecycle()
-    val workouts by vm.repo.workouts.collectAsStateWithLifecycle()
-    val nutrition = remember(cache, profile, globalPlan, workouts) { vm.nutritionPlan() }
 
     val permissionLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) {
         vm.refreshHealth()
@@ -184,8 +181,6 @@ fun BodyScreen(vm: AppViewModel) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            item { HydrationCard() }
-            item { NutritionCard(nutrition) }
         } else {
             // Dernière pesée : poids en grand, tendance sur 30 jours, composition en dessous
             item {
@@ -250,8 +245,6 @@ fun BodyScreen(vm: AppViewModel) {
                 item { TrendCard("Masse maigre", "kg", cache.measures, period, now, Night.Good) { it.leanMassKg } }
             }
 
-            item { HydrationCard() }
-            item { NutritionCard(nutrition) }
 
             // Historique des pesées
             item { Eyebrow("Pesées récentes", modifier = Modifier.padding(top = 8.dp)) }
@@ -352,14 +345,14 @@ private fun ScaledChart(values: List<Float?>, color: Color, modifier: Modifier =
 /** Plan nutritionnel calculé sans IA : besoins, macros, repas types (jour de séance / de repos). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NutritionCard(n: NutritionPlan) {
+internal fun NutritionCard(n: NutritionPlan) {
     var training by rememberSaveable { mutableStateOf(true) }
     var showTips by rememberSaveable { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Restaurant, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                Text("  Nutrition (calcul sans IA)", fontWeight = FontWeight.SemiBold)
+                Text("  Repères d'après ta balance et ton plan", fontWeight = FontWeight.SemiBold)
             }
             Text(
                 "Métabolisme de base ${n.bmr} kcal (${n.bmrSource}) · vie quotidienne ${n.dailyBase} kcal · " +

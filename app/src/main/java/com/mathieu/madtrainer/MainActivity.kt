@@ -120,7 +120,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 
 private enum class PlanSection(val label: String) { WEEK("Semaine"), WORKOUTS("Programmes"), COACH("Coach") }
 
-private enum class MeSection(val label: String) { HISTORY("Historique"), BODY("Corps"), SCREEN("Écran"), APP("Appli") }
+private enum class MeSection(val label: String) { HISTORY("Historique"), BODY("Corps"), SCREEN("Écran"), SETTINGS("Réglages") }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -160,8 +160,10 @@ private fun AppRoot(vm: AppViewModel = viewModel()) {
         topBar = {
             Column(Modifier.statusBarsPadding()) {
                 UpdateBanner(vm)
-                // Choix du sport et coach vocal : utiles pour s'entraîner et préparer, pas sur l'accueil
-                if (tab != Tab.TODAY && tab != Tab.NUTRITION) Row(
+                // Choix du sport : seulement là où il change quelque chose (Entraîner, Plan › Programmes) ;
+                // coach vocal sur Entraîner (les mêmes réglages sont dans Moi › Réglages)
+                val locked = run.running || vm.session.value.running
+                if (tab == Tab.TRAIN || (tab == Tab.PLAN && planSection == PlanSection.WORKOUTS)) Row(
                     Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -169,8 +171,9 @@ private fun AppRoot(vm: AppViewModel = viewModel()) {
                         Sport.entries.forEachIndexed { i, sp ->
                             SegmentedButton(
                                 selected = sport == sp,
-                                // On ne change pas de mode pendant une course ou une séance en cours
-                                onClick = { if (!run.running && !vm.session.value.running) vm.setSport(sp) },
+                                onClick = { vm.setSport(sp) },
+                                // Pas de changement de mode pendant une course ou une séance en cours
+                                enabled = !locked || sport == sp,
                                 shape = SegmentedButtonDefaults.itemShape(i, Sport.entries.size),
                                 colors = SegmentedButtonDefaults.colors(
                                     activeContainerColor = Night.AccentContainer,
@@ -196,7 +199,7 @@ private fun AppRoot(vm: AppViewModel = viewModel()) {
                         }
                     }
                     // Coach vocal : annonces, préavis 30 s, alertes cardio
-                    Box {
+                    if (tab == Tab.TRAIN) Box {
                         var voiceMenu by remember { mutableStateOf(false) }
                         IconButton(onClick = { voiceMenu = true }) {
                             Icon(
@@ -259,6 +262,8 @@ private fun AppRoot(vm: AppViewModel = viewModel()) {
                         tab = Tab.ME
                     },
                     onOpenMeals = { tab = Tab.NUTRITION },
+                    onOpenHistory = { meSection = MeSection.HISTORY; tab = Tab.ME },
+                    onOpenBody = { meSection = MeSection.BODY; tab = Tab.ME },
                 )
 
                 Tab.TRAIN -> if (showDevices) {
@@ -329,13 +334,7 @@ private fun AppRoot(vm: AppViewModel = viewModel()) {
                             MeSection.HISTORY -> HistoryScreen(vm, historySessionId, onOpened = { historySessionId = null })
                             MeSection.BODY -> BodyScreen(vm)
                             MeSection.SCREEN -> WebScreen(vm)
-                            MeSection.APP -> androidx.compose.foundation.layout.Column(
-                                Modifier.fillMaxSize().padding(16.dp),
-                                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
-                            ) {
-                                com.mathieu.madtrainer.ui.ScreenHeader("Appli", eyebrow = "Version et mises à jour")
-                                com.mathieu.madtrainer.ui.AppUpdateCard(vm)
-                            }
+                            MeSection.SETTINGS -> com.mathieu.madtrainer.ui.SettingsScreen(vm)
                         }
                     }
                 }

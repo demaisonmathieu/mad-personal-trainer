@@ -250,6 +250,11 @@ fun MealsScreen(vm: AppViewModel) {
             }
             MealView.GOALS -> {
                 item { TargetsCard(targets) { MealPlanStore.setTargets(it) } }
+                item {
+                    // Second calcul (composition corporelle, séances du plan), avec repas types et conseils
+                    val nutrition = remember(profile, body) { vm.nutritionPlan() }
+                    NutritionCard(nutrition)
+                }
             }
             MealView.WEEK, MealView.SHOPPING -> {
                 item { WeekNavigator(week, today, onMove = { day += it * 7 }) }

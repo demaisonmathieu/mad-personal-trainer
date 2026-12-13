@@ -114,7 +114,7 @@ fun SessionScreen(vm: AppViewModel, onGoToDevice: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().clickable { onGoToDevice() },
                 ) {
                     Text(
-                        "L'appareil connecté n'est pas la console du vélo : déconnecte-le et choisis « Domyos-EL… » dans l'onglet Vélo.",
+                        "L'appareil connecté n'est pas la console du vélo : déconnecte-le et choisis « Domyos-EL… » dans Capteurs (bouton en haut de l'écran).",
                         Modifier.padding(12.dp),
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )

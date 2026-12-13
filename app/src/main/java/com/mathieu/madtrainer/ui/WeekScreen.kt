@@ -185,7 +185,7 @@ fun WeekScreen(
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Pas encore de plan.", fontWeight = FontWeight.SemiBold)
-                    Text("Génère ton plan commun course + elliptique (et ton renfo) dans l'onglet Coach : il apparaîtra ici, jour par jour.")
+                    Text("Génère ton plan commun course + elliptique (et ton renfo) dans Plan › Coach : il apparaîtra ici, jour par jour.")
                     Button(onClick = onOpenCoach) { Text("Aller au coach") }
                 }
             }
@@ -211,7 +211,7 @@ fun WeekScreen(
                 }
             } else {
                 Text(
-                    "Pas encore de plan cardio : génère-le dans l'onglet Coach. Tes séances de renfo perso apparaissent ici chaque semaine.",
+                    "Pas encore de plan cardio : génère-le dans Plan › Coach. Tes séances de renfo perso apparaissent ici chaque semaine.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Night.Muted,
                 )

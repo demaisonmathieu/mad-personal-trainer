@@ -106,3 +106,17 @@ fun Pill(text: String, color: Color = Night.Soft, background: Color = Night.Surf
         modifier = Modifier.clip(RoundedCornerShape(50)).background(background).padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }
+
+/** Confirmation d'une action destructive (suppression) : [onConfirm] n'est appelé qu'après « Supprimer ». */
+@Composable
+fun ConfirmDeleteDialog(title: String, text: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = { onConfirm(); onDismiss() }) { Text("Supprimer", color = Night.Bad) }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Annuler") } },
+    )
+}

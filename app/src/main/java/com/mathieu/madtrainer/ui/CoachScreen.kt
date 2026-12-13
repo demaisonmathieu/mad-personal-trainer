@@ -217,7 +217,7 @@ fun CoachScreen(vm: AppViewModel, onStartWorkout: () -> Unit) {
                     CoachState.Idle -> Unit
                 }
                 TextButton(onClick = { showAiSettings = !showAiSettings }) {
-                    Text(if (showAiSettings) "Masquer les réglages IA" else "Réglages IA (clé API, modèle)")
+                    Text(if (showAiSettings) "Masquer les réglages IA" else "Réglages IA (aussi dans Moi › Réglages)")
                 }
                 if (showAiSettings) {
                     OutlinedTextField(
@@ -322,6 +322,7 @@ private fun PlanView(saved: SavedPlan, vm: AppViewModel, onStartWorkout: () -> U
                             )
                         }
                         PlayButton(onClick = {
+                            vm.setSport(w.sport)
                             vm.launchWorkout(w)
                             onStartWorkout()
                         }, size = 44)

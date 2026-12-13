@@ -239,13 +239,6 @@ fun DeviceScreen(vm: AppViewModel, runningMode: Boolean = false) {
         }
 
         item {
-          Column {
-            SectionTitle("Application")
-            AppUpdateCard(vm)
-          }
-        }
-
-        item {
             Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SectionTitle("Journal Bluetooth", Modifier.weight(1f))

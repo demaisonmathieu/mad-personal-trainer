@@ -27,6 +27,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -89,6 +90,8 @@ fun TodayScreen(
     onOpenPlan: () -> Unit,
     onOpenSessionDetail: (String) -> Unit,
     onOpenMeals: () -> Unit,
+    onOpenHistory: () -> Unit = {},
+    onOpenBody: () -> Unit = {},
 ) {
     val plan by vm.repo.globalPlan.collectAsStateWithLifecycle()
     val workouts by vm.repo.workouts.collectAsStateWithLifecycle()
@@ -213,10 +216,10 @@ fun TodayScreen(
                 FormStatus.OVERLOAD -> "Surcharge" to Night.Bad
                 FormStatus.NOT_ENOUGH_DATA -> "—" to Night.Muted
             }
-            SmallTile("Forme", formLabel, formColor, Modifier.weight(1f)) {
+            SmallTile("Forme", formLabel, formColor, Modifier.weight(1f), onClick = onOpenHistory) {
                 trend.acwr?.let { Text("ratio %.2f".format(Locale.FRANCE, it), style = MaterialTheme.typography.labelSmall, color = Night.Muted) }
             }
-            SmallTile("Eau", Hydration.liters(water.drunkMl), Night.Text, Modifier.weight(1f)) {
+            SmallTile("Eau", Hydration.liters(water.drunkMl), Night.Text, Modifier.weight(1f), onClick = onOpenMeals) {
                 LinearProgressIndicator(
                     progress = { (water.drunkMl.toFloat() / water.targetMl).coerceIn(0f, 1f) },
                     color = Night.Water,
@@ -226,7 +229,7 @@ fun TodayScreen(
             }
             val last = BodyStats.latest(body.measures)
             val wTrend = BodyStats.trend(body.measures, 14, now) { it.weightKg }
-            SmallTile("Poids", "%.1f".format(Locale.FRANCE, last?.weightKg ?: profile.weightKg), Night.Text, Modifier.weight(1f)) {
+            SmallTile("Poids", "%.1f".format(Locale.FRANCE, last?.weightKg ?: profile.weightKg), Night.Text, Modifier.weight(1f), onClick = onOpenBody) {
                 wTrend?.let {
                     val d = it.delta
                     Text(
@@ -405,7 +408,7 @@ private fun DayCard(
                         if (relative > 0) "Rien de prévu ce jour-là." else "Rien de prévu. Tu peux faire une séance libre ou récupérer.",
                         color = Night.Soft,
                     )
-                    if (relative == 0) OutlinedButton(onClick = onFreeSession, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Séance libre") }
+                    if (relative == 0) OutlinedButton(onClick = onFreeSession, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("S'entraîner quand même") }
                 }
             }
         }
@@ -474,9 +477,10 @@ private fun StartButton(label: String, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SmallTile(label: String, value: String, color: Color, modifier: Modifier, extra: @Composable () -> Unit) {
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = Night.Surface), border = BorderStroke(1.dp, Night.Line)) {
+private fun SmallTile(label: String, value: String, color: Color, modifier: Modifier, onClick: () -> Unit, extra: @Composable () -> Unit) {
+    Card(onClick = onClick, modifier = modifier, colors = CardDefaults.cardColors(containerColor = Night.Surface), border = BorderStroke(1.dp, Night.Line)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(label, style = MaterialTheme.typography.labelMedium, color = Night.Muted)
             Text(value, fontFamily = Display, fontWeight = FontWeight.Bold, fontSize = 19.sp, color = color, maxLines = 1)

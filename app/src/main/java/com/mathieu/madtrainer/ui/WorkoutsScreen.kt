@@ -76,6 +76,8 @@ fun WorkoutsScreen(vm: AppViewModel, onStart: () -> Unit) {
     // Séance de renfo en cours d'édition : index (null = nouvelle) + contenu
     var editingStrength by remember { mutableStateOf<Pair<Int?, StrengthSession>?>(null) }
     var toStart by remember { mutableStateOf<StrengthSession?>(null) }
+    // Suppression en attente de confirmation : nom affiché et action
+    var toDelete by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
 
     editingStrength?.let { (idx, sess) ->
         StrengthSessionEditor(
@@ -163,7 +165,7 @@ fun WorkoutsScreen(vm: AppViewModel, onStart: () -> Unit) {
                                     leadingIcon = { Icon(Icons.Filled.Delete, null) },
                                     onClick = {
                                         menu = false
-                                        vm.deleteWorkout(w.id)
+                                        toDelete = w.name to { vm.deleteWorkout(w.id) }
                                     },
                                 )
                             }
@@ -220,7 +222,7 @@ fun WorkoutsScreen(vm: AppViewModel, onStart: () -> Unit) {
                         IconButton(onClick = { vm.saveCustomStrength(null, sess.copy(name = sess.name + " (copie)")) }) {
                             Icon(Icons.Filled.ContentCopy, "Dupliquer", tint = Night.Muted)
                         }
-                        IconButton(onClick = { vm.deleteCustomStrength(i) }) { Icon(Icons.Filled.Delete, "Supprimer", tint = Night.Muted) }
+                        IconButton(onClick = { toDelete = sess.name to { vm.deleteCustomStrength(i) } }) { Icon(Icons.Filled.Delete, "Supprimer", tint = Night.Muted) }
                     }
                 }
             }
@@ -253,6 +255,9 @@ fun WorkoutsScreen(vm: AppViewModel, onStart: () -> Unit) {
             contentColor = Night.Bg,
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
         )
+    }
+    toDelete?.let { (name, action) ->
+        ConfirmDeleteDialog("Supprimer « $name » ?", "La séance sera retirée de tes programmes.", onConfirm = action, onDismiss = { toDelete = null })
     }
 }
 
